@@ -4,6 +4,9 @@ export type TimeMode = "auto" | "day" | "night";
 export type WeatherMode = "auto" | "clear" | "snow" | "storm";
 
 export interface EnvironmentOptions {
+  deadline?: number;
+  progress?: number;
+  elevation?: number;
   timeMode: TimeMode;
   weatherMode: WeatherMode;
 }
@@ -59,6 +62,7 @@ export function getEnvironment(
       ? 0.25
       : mode === "night"
         ? 0.75
+        : options.deadline ? .32+.43*Math.min(1,time/options.deadline)
         : (0.32 + (time % DAY_CYCLE_SECONDS) / DAY_CYCLE_SECONDS) % 1;
   const angle = phase * TAU;
   const sunHeight = Math.sin(angle);
@@ -66,7 +70,10 @@ export function getEnvironment(
   const night = 1 - daylight;
 
   // A clear opening grows into snow showers, then clears during the first night.
-  const storm = smooth(0.35, 0.92, (wave(time, TAU / 110, -0.6) + 1) / 2);
+  const front = smooth(0.35, 0.92, (wave(time, TAU / 110, -0.6) + 1) / 2);
+  const banks = options.progress===undefined ? 0 : smooth(.45,.95,Math.sin(options.progress/540-1.2));
+  const aboveClouds = smooth(120,210,options.elevation??0);
+  const storm = Math.max(front,banks*.85)*(1-aboveClouds*.8);
   const weatherMode = options?.weatherMode;
   const preset =
     weatherMode === "clear" || weatherMode === "snow" || weatherMode === "storm"

@@ -92,3 +92,28 @@ test("invalid heading and frozen timing leave a finite, bounded rear view", () =
     assert.ok(pose.eye[2] + flight.distance <= 45);
   }
 });
+
+test("camera modes frame the cockpit, team profile, frozen orbit and latest parcel", () => {
+  const state = {...flight, yaw: Math.PI / 2, heading: -0.4, speed: 340};
+  const cockpit = cameraPose(state, false, null, 0, {view:"cockpit"});
+  assert.ok(cockpit.eye[0] > state.x && cockpit.target[0] > cockpit.eye[0]);
+  assert.ok(cockpit.roll < 0);
+  const side = cameraPose(state, false, null, 0, {view:"side"});
+  assert.ok(Math.abs(side.eye[2] - side.target[2]) > 25);
+  const orbit = cameraPose(state, false, null, 0, {view:"photo",photoYaw:1,photoDistance:50});
+  assert.ok(Math.abs(Math.hypot(...orbit.eye.map((v,i)=>v-orbit.target[i])) - 50) < 1e-6);
+  const tracked = cameraPose(state, false, null, 0, {view:"parcel",
+    parcel:{position:[10,30,-140],velocity:[0,-5,-60]}});
+  assert.deepEqual(tracked.target, [10,30,-140]);
+  assert.ok(tracked.eye[1] > 30 && tracked.eye[2] > -140);
+});
+
+test("reduced movement removes camera banking and speed-dependent zoom", () => {
+  const boosted = {...flight, speed:340, heading:-0.5};
+  const cruise = cameraPose(flight, false, null, 0);
+  const fast = cameraPose(boosted, false, null, 0);
+  assert.ok(fast.fov > cruise.fov);
+  const gentle = cameraPose(boosted, false, null, 0, {gentle:true});
+  assert.equal(gentle.fov, cruise.fov);
+  assert.equal(gentle.roll, 0);
+});

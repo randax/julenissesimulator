@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createFlight, startFlight, pauseFlight, resumeFlight, stepFlight,
   ROUTE_LENGTH, FLIGHT_SPEEDS, FLIGHT_CEILING, type FlightInput, type FlightState } from "./flight.ts";
 import { WORLD_TILE_LENGTH, LAUNCH_APPROACH, ROUTE_STOPS, routeStopAt } from "./route.ts";
-import { terrainHeight, valleyCenter, valleyWidth } from "./terrain.ts";
+import { terrainHeight, valleyCenter, valleyWidth, valleyHeading } from "./terrain.ts";
 
 const idle: FlightInput = {steer:0,climb:0,boost:false,brake:false};
 const flying=(overrides:Partial<FlightState>={}):FlightState=>{
@@ -50,7 +50,7 @@ test("terrain and curved-valley contacts recover safely without teleport velocit
   const z=LAUNCH_APPROACH;
   for(const obstacle of [
     {altitude:terrainHeight(valleyCenter(z),z)-1},
-    {x:valleyCenter(z)+valleyWidth(z)+10},
+    {x:valleyCenter(z)+valleyWidth(z)+120},
   ]) {
     const hit=stepFlight(flying({...obstacle,velocity:[20,-10,-50]}),idle,.1);
     assert.equal(hit.lives,2);
@@ -194,4 +194,108 @@ test("pitching the leading reindeer into a cottage roof causes contact", async (
   const hit = stepFlight(state, { ...idle, climb: -1 }, 0.001);
   assert.equal(hit.lives, 2);
   assert.ok(hit.altitude > house.y + house.height + 9);
+});
+
+test("high flight can pass over the former invisible valley limit", () => {
+  const current = flying({ x: valleyCenter(LAUNCH_APPROACH) + valleyWidth(LAUNCH_APPROACH) + 10, altitude: 160 });
+  const next = stepFlight(current, idle, 0.05);
+  assert.equal(next.lives, 3);
+  assert.ok(Math.abs(next.x - current.x) < 3);
+});
+
+test("takeoff starts on the runners, gains speed, then lifts clear of the ground", () => {
+  const mode = "christmas";
+  let state = startFlight(createFlight(), {mode});
+  assert.equal(state.stage, "takeoff");
+  assert.equal(state.speed, 0);
+  assert.ok(Math.abs(state.altitude - terrainHeight(state.x, LAUNCH_APPROACH) - 0.15) < 0.01);
+  for (let frame = 0; frame < 60; frame++) state = stepFlight(state, idle, 1/60, undefined, {mode});
+  assert.ok(state.speed > 0 && state.speed < 100);
+  for (let frame = 0; frame < 300; frame++) state = stepFlight(state, {...idle, climb:1}, 1/60, undefined, {mode});
+  assert.equal(state.stage, "airborne");
+  assert.ok(state.altitude > terrainHeight(state.x, LAUNCH_APPROACH - state.distance) + 24);
+  assert.equal(state.lives, 3);
+});
+
+test("assisted training and Christmas routes recover level flight and land in a crosswind", () => {
+  for(const [mode,routeLength] of [["school",2400],["precision",4000],["christmas",18000]] as const) {
+    const options = {mode, assist:true, routeLength, difficulty:"easy" as const};
+    let state = startFlight(createFlight(), options);
+    let landingSeen = false;
+    for(let i=0; i < 14000 && state.phase === "flying"; i++) {
+      state = stepFlight(state, idle, 1/30, {x:9,z:-1}, options);
+      if(state.stage === "landing") landingSeen = true;
+    }
+    assert.ok(landingSeen);
+    assert.equal(state.stage, "landed", JSON.stringify(state));
+    assert.equal(state.outcome, "arrived");
+    assert.ok(state.landingQuality > 0);
+    assert.equal(state.speed, 0);
+    assert.equal(state.lives, 5);
+  }
+});
+
+test("land safely with brake and controlled descent or retry a hard landing", () => {
+  const distance = ROUTE_LENGTH - 180;
+  const z = LAUNCH_APPROACH-distance;
+  const x = valleyCenter(z);
+  const state = flying({stage:"landing",distance,x,altitude: terrainHeight(x,z)+1, yaw:valleyHeading(z), speed:109});
+  const good = stepFlight(state,{...idle,brake:true},0.01,undefined,{mode:"christmas"});
+  assert.equal(good.stage,"landed");
+  assert.equal(good.outcome,"arrived");
+  const hard = stepFlight({...state, velocity:[0,-10,-30]},idle,0.01,undefined,{mode:"christmas"});
+  assert.equal(hard.lives,2);
+  assert.equal(hard.stage,"landing");
+  assert.ok(hard.distance < distance);
+  assert.equal(hard.damageReason,"Hard landing");
+});
+
+test("free flight can retrace its path and recover from terrain without losing a life", () => {
+  const state = flying({yaw:Math.PI,velocity:[0,0,50]});
+  const reverse = stepFlight(state,idle,0.1,undefined,{mode:"free"});
+  assert.ok(reverse.distance < 0);
+  assert.ok(reverse.travelled > 0);
+  const recovery = stepFlight({...state,altitude:-5},idle,0.1,undefined,{mode:"free"});
+  assert.equal(recovery.lives,3);
+  assert.ok(recovery.altitude > 20);
+});
+
+test("endless flight continues past home, and sprinting drains and restores stamina", () => {
+  const options = {mode:"endless" as const,assist:true};
+  const distance = ROUTE_LENGTH - 1;
+  const z = LAUNCH_APPROACH-distance;
+  let state = flying({distance,x:valleyCenter(z),yaw:valleyHeading(z),altitude:75});
+  for(let i=0; i<150; i++) state = stepFlight(state,{...idle,boost:true},0.1,undefined,options);
+  assert.equal(state.phase,"flying");
+  assert.ok(state.distance > ROUTE_LENGTH);
+  assert.equal(state.exhausted,true);
+  assert.equal(state.stamina,0);
+  for(let i=0; i<70; i++) state = stepFlight(state,idle,0.1,undefined,options);
+  assert.equal(state.exhausted,false);
+  assert.ok(state.stamina > 0.2);
+});
+
+test("seeded trees, bridges, fences and landmarks collide at physical locations", async () => {
+  const {obstaclesForTile} = await import("./world.ts");
+  const obstacles = obstaclesForTile(0, 42);
+  for (const kind of ["tree","bridge","fence","landmark"] as const) {
+    const object = obstacles.find(o=>o.kind===kind && o.y < 80)!;
+    assert.ok(object,kind);
+    const distance = LAUNCH_APPROACH - object.z;
+    const entry = flying({x:object.x, distance, yaw:0, speed:100, altitude:object.y + object.height * 0.8});
+    const collision = stepFlight(entry,idle,0.001,undefined,{mode:"christmas",targets:[],seed:42});
+    assert.equal(collision.lives,2,kind);
+    assert.ok(collision.damageReason && collision.damageReason !== "Bakken", kind);
+    const above = stepFlight({...entry,altitude:object.y+90},idle,0.001,undefined,{mode:"christmas",targets:[],seed:42});
+    assert.equal(above.lives,3,kind);
+  }
+});
+
+test("a flight may finish from free exploration without triggering any landing bonus", async () => {
+  const {finishFlight} = await import("./flight.ts");
+  const flight = finishFlight(pauseFlight(flying()));
+  assert.equal(flight.phase,"complete");
+  assert.equal(flight.outcome,"arrived");
+  assert.equal(flight.landingQuality,0);
+  assert.equal(finishFlight(flight),flight);
 });

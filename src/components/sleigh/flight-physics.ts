@@ -15,6 +15,10 @@ export interface FlightForcing {
   climb: number;
   /** Trim airspeed in metres per second. */
   targetSpeed: number;
+  /** Free exploration can turn through north and circle back. */
+  free?: boolean;
+  /** Vertical acceleration from the current gust, in m/s². */
+  updraft?: number;
 }
 export interface FlightWind { x: number; z: number }
 
@@ -42,7 +46,7 @@ export function stepFlightBody(
 ): FlightBody & { displacement: Vec3 } {
   const body: FlightBody = {
     velocity: initial.velocity.map((value) => finite(value)) as Vec3,
-    yaw: clamp(finite(initial.yaw), -MAX_YAW, MAX_YAW),
+    yaw: controls.free ? finite(initial.yaw) : clamp(finite(initial.yaw), -MAX_YAW, MAX_YAW),
     pitch: clamp(finite(initial.pitch), -0.4, 0.4),
     bank: clamp(finite(initial.bank), -0.65, 0.65),
     yawRate: clamp(finite(initial.yawRate), -0.6, 0.6),
@@ -64,7 +68,8 @@ export function stepFlightBody(
     const turn = -FLIGHT_GRAVITY * Math.tan(body.bank) / Math.max(airspeed, 22) * 1.85;
     body.yawRate = response(body.yawRate, turn, 3.4, dt);
     const oldYaw = body.yaw;
-    body.yaw = clamp(body.yaw + body.yawRate * dt, -MAX_YAW, MAX_YAW);
+    const nextYaw = oldYaw + body.yawRate * dt;
+    body.yaw = controls.free ? nextYaw : clamp(nextYaw, -MAX_YAW, MAX_YAW);
     const actualTurnRate = dt ? (body.yaw - oldYaw) / dt : 0;
     if (body.yaw !== oldYaw + body.yawRate * dt) body.yawRate = actualTurnRate;
     const forward: Vec3 = [Math.sin(body.yaw), 0, -Math.cos(body.yaw)];
@@ -81,7 +86,7 @@ export function stepFlightBody(
     const lift = clamp(trimLift + body.pitch * airspeed * 0.75 + thrust * Math.sin(body.pitch) * 0.25, 0, 36);
     const acceleration: Vec3 = [
       forward[0] * thrust * Math.cos(body.pitch) + right[0] * turning - (drag * airspeed + inducedDrag) * relative[0],
-      lift - FLIGHT_GRAVITY - body.velocity[1] * (1 + Math.abs(body.velocity[1]) * 0.012),
+      lift - FLIGHT_GRAVITY + clamp(finite(controls.updraft ?? 0), -5, 5) - body.velocity[1] * (1 + Math.abs(body.velocity[1]) * 0.012),
       forward[2] * thrust * Math.cos(body.pitch) + right[2] * turning - (drag * airspeed + inducedDrag) * relative[2],
     ];
     for (let axis = 0; axis < 3; axis++) {
@@ -89,5 +94,6 @@ export function stepFlightBody(
       body.velocity[axis] += acceleration[axis] * dt;
     }
   }
+  if (controls.free) body.yaw = Math.atan2(Math.sin(body.yaw), Math.cos(body.yaw));
   return { ...body, displacement };
 }

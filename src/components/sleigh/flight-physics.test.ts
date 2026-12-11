@@ -97,3 +97,26 @@ test("invalid forcing remains finite and stalled frames cannot skip the simulati
   assert.deepEqual(frozen.displacement,[0,0,0]);
   assert.deepEqual(source,initial());
 });
+
+test("a free-flight bank can make a full turn without a yaw-wrap impulse", () => {
+  let body = initial();
+  let reversed = false;
+  let wrapped = false;
+  for (let i=0; i < 2600; i++) {
+    const next = stepFlightBody(body, {...cruise,steer:1,free:true},1/60);
+    if (next.velocity[2]>40) reversed = true;
+    if (body.yaw>3 && next.yaw < -3) wrapped = true;
+    assert.ok(Math.hypot(next.velocity[0]-body.velocity[0],next.velocity[2]-body.velocity[2]) < 1);
+    body = next;
+    if (wrapped && body.velocity[2] < -50) break;
+  }
+  assert.ok(reversed && wrapped);
+  assert.ok(body.velocity[2]<0);
+});
+
+test("updraft forces affect lift while analog steering allows fine corrections", () => {
+  const fine = simulate(initial(), {...cruise, steer:0.2, updraft:1.5}, 2);
+  const full = simulate(initial(), {...cruise, steer:1}, 2);
+  assert.ok(fine.body.yaw > 0 && fine.body.yaw < full.body.yaw * 0.3);
+  assert.ok(fine.position[1] > 1);
+});

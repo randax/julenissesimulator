@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  HOUSE_LAYOUT, housesForTile, DELIVERY_TARGETS, DELIVERY_TARGET_COUNT,
+  HOUSE_LAYOUT, housesForTile, createTargets, DELIVERY_TARGETS, DELIVERY_TARGET_COUNT,
   targetsNear, sleighWorldZ,
 } from "./houses.ts";
 import { terrainHeight, valleyCenter, valleyWidth } from "./terrain.ts";
@@ -81,5 +81,18 @@ test("the run-up puts the first scattered cottage ahead and nearby targets span 
   for (const progress of [0, 500, WORLD_TILE_LENGTH, ROUTE_LENGTH]) {
     for (const target of targetsNear(progress))
       assert.ok(Math.abs(target.z - sleighWorldZ(progress) - (progress - target.distance)) < 1e-9);
+  }
+});
+
+test("a run seed reproduces the same targets and can extend beyond the mission finish", () => {
+  const a = createTargets(1337);
+  assert.deepEqual(createTargets(1337), a);
+  assert.notDeepEqual(createTargets(1338), a);
+  assert.ok(a.at(-1)!.distance > ROUTE_LENGTH);
+  assert.ok(createTargets(1337, 8, 9).every((t) => t.tile === 8 || t.tile === 9));
+  for (const target of targetsNear(a[0].distance, 500, 0, a)) {
+    const house = housesForTile(target.tile, 1337)[target.localId];
+    assert.equal(house.x, target.x);
+    assert.ok(Math.abs(house.z - target.tile * WORLD_TILE_LENGTH - target.z) < 0.001);
   }
 });

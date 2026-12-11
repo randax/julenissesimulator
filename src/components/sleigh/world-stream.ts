@@ -4,6 +4,7 @@ type Chunk = { data: WorldData; detailed: boolean };
 
 /** Retain only visible chunks; detailed villages are never repeated into other sections. */
 export class WorldStream {
+  private seed = 0;
   private chunks = new Map<number, Chunk>();
   private visible = new Set<number>();
   private detailed = new Set<number>();
@@ -14,6 +15,12 @@ export class WorldStream {
   constructor(release: (mesh: Float32Array) => void, generate = createWorld) {
     this.release = release;
     this.generate = generate;
+  }
+
+  setSeed(seed: number) {
+    if (seed === this.seed) return;
+    this.clear();
+    this.seed = seed;
   }
 
   beginFrame() {
@@ -27,7 +34,7 @@ export class WorldStream {
     let chunk = this.chunks.get(tile);
     if (!chunk || (detailed && !chunk.detailed)) {
       if (chunk) this.discard(chunk.data);
-      chunk = { data: this.generate(tile, detailed ? "full" : "far"), detailed };
+      chunk = { data: this.generate(tile, detailed ? "full" : "far", this.seed), detailed };
       this.chunks.set(tile, chunk);
     }
     return chunk.data;

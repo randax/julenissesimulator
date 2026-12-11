@@ -29,3 +29,17 @@ test("the ground circle follows terrain at every vertex, including tile seams", 
     }
   }
 });
+
+test("different package types get distinct meshes and marker geometry remains independent across frames", async () => {
+  const {createPackageMeshes, packageMeshIndex} = await import("./package-models.ts");
+  const meshes = createPackageMeshes();
+  const indices = ["standard","heavy","fragile","magic","urgent"].map((kind) =>
+    packageMeshIndex({id: 1, kind: kind as import("./delivery.ts").PackageKind}));
+  assert.equal(new Set(indices).size, indices.length);
+  for (const index of indices) assert.ok(meshes[index].length && meshes[index].every(Number.isFinite));
+  const a = createLandingMarker("perfect", () => 10);
+  const b = createLandingMarker("perfect", () => 20);
+  assert.notEqual(a, b);
+  assert.ok(Math.abs(b[1] - a[1] - 10) < 1e-5);
+  assert.equal(new Set([a.length, createLandingMarker("close").length, createLandingMarker("miss").length]).size, 3);
+});

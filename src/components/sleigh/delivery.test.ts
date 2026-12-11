@@ -196,3 +196,106 @@ test("prediction shares the exact timeout endpoint with live simulation", () => 
   const actual = finish(throwPackage(createDelivery(), high, aim), [], 1 / 120);
   for (let axis = 0; axis < 3; axis++) near(actual.packages[0].position[axis], prediction.landing![axis], 0.0001);
 });
+
+test("empty sack blocks further throws and reloads only as simulation time advances", async () => {
+  const { RELOAD_SECONDS } = await import("./delivery.ts");
+  let state = throwPackage(createDelivery(1), source, aim);
+  assert.equal(state.inventory, 0);
+  assert.equal(state.reload, RELOAD_SECONDS);
+  for (let i = 0; i < 10; i++) state = stepDelivery(state, calm, 0.1, [], flat);
+  assert.equal(state.cooldown, 0);
+  assert.equal(throwPackage(state, source, aim), state);
+  assert.equal(stepDelivery(state, calm, 0), state);
+  for (let i = 0; i < 25; i++) state = stepDelivery(state, calm, 0.1, [], flat);
+  assert.equal(state.inventory, 1);
+  assert.equal(state.reload, 0);
+  assert.equal(throwPackage(state, source, aim).thrown, 2);
+});
+
+test("chimney rim accepts a descending parcel on a rotated roof across a spatial bucket seam", () => {
+  const target = house({ z: -80, yaw: 0.73 });
+  const x = -target.width * 0.25, z = -target.depth * 0.18;
+  const c = Math.cos(target.yaw), s = Math.sin(target.yaw);
+  const parcel = injected([target.x + c*x + s*z, 55, target.z - s*x + c*z], [0, -30, 0]);
+  const result = finish(parcel, [target]);
+  assert.equal(result.score, 2000);
+  assert.equal(result.chimneys, 1);
+  assert.equal(result.lastLanding?.chimney, true);
+  assert.equal(result.lastLanding?.houseId, target.id);
+});
+
+test("new deliveries build a streak, repeat visits cannot farm bonuses, and a miss resets it", () => {
+  let state = createDelivery();
+  const drop = (id: string, x = 0) => {
+    const next = injected([x, 37, 0], [0, -8, 0], { id: state.nextId }).packages[0];
+    state = finish({...state, packages: [next], nextId: state.nextId + 1}, [house({z:0, id})]);
+  };
+  for (let i = 1; i <= 10; i++) {
+    drop(String(i));
+    assert.equal(state.lastLanding?.awarded, i === 10 ? 2000 : i >= 5 ? 1500 : 1000);
+  }
+  drop("10");
+  assert.equal(state.lastLanding?.awarded, 0);
+  assert.equal(state.combo, 10);
+  drop("11", 100);
+  assert.equal(state.combo, 0);
+  assert.equal(state.bestCombo, 10);
+  assert.equal(state.hits, 11);
+  assert.equal(state.deliveries, 10);
+  assert.equal(state.misses, 1);
+  assert.equal(state.bestDistance, 0);
+  assert.equal(state.totalDistance, 0);
+});
+
+test("fast storm deliveries award both context bonuses exactly once", () => {
+  const state = finish(injected([0, 36, 0], [0, -8, 0], { launchSpeed: 85 }), [house({z:0})], 1/60, {x:12,z:0});
+  assert.equal(state.lastLanding?.bonus, 550);
+  assert.equal(state.score, 1550);
+});
+
+test("fragile parcels break on wall impact, intact fragile and urgent gifts earn bonuses", () => {
+  const target = house({z:0});
+  const broken = finish(injected([-25, 8, 0], [170, 0, 0], {kind:"fragile"}), [target]);
+  assert.equal(broken.score, 0);
+  assert.equal(broken.misses, 1);
+  assert.equal(broken.deliveries, 0);
+  assert.equal(broken.lastLanding?.label, "Pakken knuste!");
+  for (const kind of ["fragile", "urgent"] as const) {
+    const hit = finish(injected([0, 36, 0], [0, -8, 0], {kind}), [target]);
+    assert.equal(hit.score, kind === "urgent" ? 1200 : 1300);
+  }
+});
+
+test("parcel kinds change ballistics and all predictions match actual landings", async () => {
+  const {PACKAGE_KINDS} = await import("./delivery.ts");
+  const positions: number[] = [];
+  for (const kind of PACKAGE_KINDS) {
+    const shot = {...aim, kind};
+    const preview = predictThrow(source, shot, calm, [], flat);
+    const actual = finish(throwPackage(createDelivery(), source, shot));
+    positions.push(preview.landing![0]);
+    assert.equal(actual.packages[0].kind, kind);
+    near(preview.landing![0], actual.packages[0].position[0], 0.0001);
+  }
+  assert.equal(new Set(positions).size, PACKAGE_KINDS.length);
+});
+
+test("score preview credits only the improvement over prior deliveries", () => {
+  const landing = predictThrow(source, aim, calm, [], flat).landing!;
+  const target = house({x: landing[0] + 15, z: landing[2]});
+  const first = finish(throwPackage(createDelivery(), source, aim), [target]);
+  assert.ok(first.score > 0);
+  const repeat = predictThrow(source, aim, calm, [target], flat, first);
+  assert.equal(repeat.pointsValue, 0);
+});
+
+test("assistance nudges a near miss toward the cottage without changing distant aim", async () => {
+  const {assistAim} = await import("./delivery.ts");
+  const shot = {yaw:0, elevation:-0.3, power:40};
+  const raw = predictThrow(source, shot, calm, [], flat).landing!;
+  const target = house({ x:raw[0] + 22, z:raw[2], height: 3 });
+  const guided = assistAim(source,shot,calm,[target]);
+  const landing = predictThrow(source,guided,calm,[],flat).landing!;
+  assert.ok(distanceToHouse(landing,target) < distanceToHouse(raw,target));
+  assert.equal(assistAim(source,shot,calm,[house({x:400})]),shot);
+});

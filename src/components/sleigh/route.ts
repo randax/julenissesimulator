@@ -1,4 +1,4 @@
-/** The rendered valley is recycled in seamless tiles along this longer journey. */
+/** Each streamed section uses local Z coordinates over continuous terrain. */
 export const WORLD_TILE_LENGTH = 2400;
 /** World-space run-up before the first delivery village. */
 export const LAUNCH_APPROACH = 250;
@@ -14,19 +14,19 @@ export const ROUTE_STOPS: readonly RouteStop[] = [
   { distance: 0, name: "Snøfall", description: "Her begynner eventyret" },
   {
     distance: 3000,
-    name: "Den stille skogen",
+    name: "Granskogen",
     description: "Over snøtunge grantrær",
   },
   { distance: 6000, name: "Fjellpasset", description: "Mellom vinterfjellene" },
-  { distance: 9000, name: "Vinterdalen", description: "Langs den frosne elva" },
+  { distance: 9000, name: "Isfjorden", description: "Over blank is og fiskebrygger" },
   {
     distance: 13000,
-    name: "Nordlysdalen",
-    description: "Under himmelens farger",
+    name: "Nordlysbyen",
+    description: "Marked og kirketårn under nordlyset",
   },
   {
-    distance: ROUTE_LENGTH,
-    name: "Hjem til Snøfall",
+    distance: 16000,
+    name: "Hjemreisen",
     description: "En trygg landing",
   },
 ];

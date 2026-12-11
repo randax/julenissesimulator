@@ -4,6 +4,7 @@ import {
   cross,
   normalize,
   part,
+  transform,
   type Colour,
   type ModelPart,
   type Vec3,
@@ -376,53 +377,95 @@ function upholstery(mesh: MeshBuilder) {
   }
 }
 
-function cargo(mesh: MeshBuilder) {
+function cargo(mesh: MeshBuilder, load: number) {
   const sack = colour(0x8e7854),
     seam = colour(0xb09a71),
     strap = colour(0x51382a);
-  mesh.ellipsoid([0.85, 1.98, 2.0], [1.0, 0.81, 0.76], sack, 20, 12);
-  mesh.ellipsoid([0.79, 2.65, 1.99], [0.38, 0.28, 0.34], sack, 14, 8);
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * TAU,
-      points: Vec3[] = [];
-    for (let j = 0; j <= 10; j++) {
-      const t = 0.18 + (j / 10) * 2.5;
-      points.push([
-        0.85 + Math.cos(a) * Math.sin(t) * 1.015,
-        1.98 + Math.cos(t) * 0.82,
-        2 + Math.sin(a) * Math.sin(t) * 0.78,
-      ]);
-    }
-    chain(mesh, points, 0.012, i % 2 ? seam : colour(0x7a6547), 4);
+  // Horizontal courses form an open cloth sack. Its folds converge under the drawcord.
+  const height = 0.58 + 1.32 * load;
+  const rim = 1.46 + height;
+  function stitch(r: number, angle: number): Vec3 {
+    const gathered =
+      (0.5 + Math.cos(r * 4 - 1.8) * 0.35 + r * 0.13) * (0.92 + 0.1 * load) +
+      0.16 * Math.max(0, (r - 0.83) / 0.17);
+    const fold = gathered + Math.cos(angle * 11 + r * 1.7) * (0.02 + r * 0.045);
+    return [
+      0.87 + Math.cos(angle) * fold * 1.23,
+      1.46 + height * r + Math.sin(angle * 3 + r) * 0.05 * r,
+      2.06 + Math.sin(angle) * fold,
+    ];
   }
-  oval(mesh, [0.79, 2.66, 2.29], 0.22, 0.08, strap, 0.035, 20);
-  chain(
-    mesh,
-    [
-      [0.77, 2.67, 2.29],
-      [0.55, 2.5, 2.42],
-      [0.49, 2.35, 2.41],
-    ],
-    0.025,
-    seam,
+  for (let i = 0; i < 44; i++) {
+    const a = (TAU * i) / 44,
+      b = (TAU * (i + 1)) / 44;
+    for (let j = 0; j < 12; j++) {
+      const low = j / 12,
+        high = (j + 1) / 12;
+      mesh.quad(
+        stitch(low, a),
+        stitch(high, a),
+        stitch(high, b),
+        stitch(low, b),
+        i % 4 === 2 ? colour(0x796043) : sack,
+      );
+      if (i % 11 === 0)
+        mesh.rod(stitch(low, a), stitch(high, a), 0.018, seam, 4);
+    }
+    mesh.rod(stitch(1, a), stitch(1, b), 0.038, seam, 5);
+    mesh.rod(stitch(0.83, a), stitch(0.83, b), 0.045, strap, 6);
+  }
+  mesh.ellipsoid(
+    [0.87, rim - 0.14, 2.06],
+    [0.58, 0.075, 0.45],
+    darkWood,
+    16,
     5,
   );
-  chain(
-    mesh,
-    [
-      [0.81, 2.67, 2.29],
-      [1.03, 2.52, 2.39],
-      [1.12, 2.38, 2.33],
-    ],
-    0.025,
-    seam,
-    5,
-  );
+  if (load > 0.2) {
+    for (const side of [-1, 1]) {
+      const gift = new MeshBuilder();
+      gift.box(
+        [0, 0, 0],
+        [0.44, 0.51, 0.48],
+        colour(side === 1 ? 0xa43330 : 0x1e574a),
+      );
+      gift.box([0, 0, 0], [0.073, 0.52, 0.49], polished);
+      gift.box([0, 0.25, 0], [0.46, 0.03, 0.085], polished);
+      mesh.append(
+        gift.build(),
+        transform(
+          [0.87 + side * 0.25, rim - 0.065, 2.06],
+          [0.14, side * 0.18, -side * 0.26],
+        ),
+      );
+    }
+  }
+  const knot = stitch(0.83, Math.PI / 2);
+  for (const side of [-1, 1]) {
+    oval(
+      mesh,
+      [knot[0] + side * 0.1, knot[1], knot[2] + 0.06],
+      0.11,
+      0.065,
+      seam,
+      0.018,
+      12,
+    );
+    mesh.rod(
+      knot,
+      [knot[0] + side * 0.18, knot[1] - 0.28, knot[2] + 0.24],
+      0.025,
+      seam,
+      5,
+    );
+  }
+  if (load < 0.08) return;
   for (const [x, y, z, w, h, d, tint] of [
     [-1.12, 1.82, 2.15, 1.28, 0.84, 1.1, colour(0x6b3031)],
     [-1.2, 2.51, 2.08, 0.9, 0.52, 0.86, colour(0x3d5d50)],
     [-0.18, 1.65, 2.75, 0.63, 0.5, 0.63, colour(0xa0885e)],
   ] as [number, number, number, number, number, number, Colour][]) {
+    if (load < 0.48 && y > 2) continue;
     mesh.box([x, y, z], [w, h, d], tint);
     mesh.box([x, y + h / 2 + 0.018, z], [w + 0.04, 0.045, d + 0.04], tint);
     mesh.box([x, y, z + d / 2 + 0.018], [0.12, h, 0.035], brass);
@@ -441,6 +484,7 @@ function cargo(mesh: MeshBuilder) {
       chain(mesh, bow, 0.025, polished, 5);
     }
   }
+  if (load < 0.48) return;
   // A broad leather cargo belt and a brass tongue buckle secure the load.
   chain(
     mesh,
@@ -485,7 +529,81 @@ export function createCarriage(): ModelPart {
   rearBoard(mesh);
   runners(mesh);
   upholstery(mesh);
-  cargo(mesh);
+  // Faceted glass tail lamps, brass gallery and paired rosemaling leaves.
+  for (const side of [-1, 1]) {
+    const x = side * 2.18;
+    mesh.box([x, 2, 3.49], [0.34, 0.5, 0.15], darkWood);
+    mesh.ellipsoid(
+      [x, 2, 3.58],
+      [0.13, 0.19, 0.103],
+      colour(0xff632b),
+      12,
+      8,
+      1.65,
+    );
+    oval(mesh, [x, 2, 3.6], 0.15, 0.21, polished, 0.026, 16);
+    for (const sign of [-1, 1]) {
+      const stem: Vec3[] = [];
+      for (let i = 0; i <= 16; i++) {
+        const t = i / 16,
+          px = side * (0.49 + 1.46 * t);
+        const py = 1.92 + sign * (0.08 + 0.34 * Math.sin(Math.PI * t));
+        const pz = 3.66 - 0.0384 * px * px;
+        stem.push([px, py, pz]);
+        if (i === 9 || i === 13 || i === 5) {
+          const tip: Vec3 = [px + side * 0.21, py + sign * 0.15, pz - 0.015];
+          mesh.triangle(
+            [px, py, pz],
+            [px + side * 0.15, py + sign * 0.025, pz + 0.025],
+            tip,
+            polished,
+          );
+          mesh.triangle(
+            [px, py, pz],
+            tip,
+            [px + side * 0.065, py + sign * 0.13, pz + 0.025],
+            brass,
+          );
+        }
+      }
+      chain(mesh, stem, 0.023, polished, 5);
+    }
+    for (const z of [-2.45, 1.9]) {
+      const spring: Vec3[] = [];
+      for (let i = 0; i <= 36; i++) {
+        const t = i / 36,
+          a = t * TAU * 4;
+        spring.push([
+          side * (2.83 - 0.37 * t) + 0.155 * Math.cos(a),
+          0.29 + 0.8 * t,
+          z + 0.155 * Math.sin(a),
+        ]);
+      }
+      chain(mesh, spring, 0.029, polished, 5);
+    }
+  }
+  // Visible from the first-person camera, a pair of brass-rimmed enamel dials.
+  for (const x of [-0.62, 0.62]) {
+    mesh.ellipsoid([x, 2.78, -3.05], [0.275, 0.275, 0.08], darkWood, 18, 8);
+    oval(mesh, [x, 2.78, -2.98], 0.255, 0.255, polished, 0.032, 26);
+    for (let i = 0; i <= 10; i++) {
+      const a = -0.65 + i * 0.44;
+      mesh.rod(
+        [x + Math.cos(a) * 0.18, 2.78 + Math.sin(a) * 0.18, -2.96],
+        [x + Math.cos(a) * 0.21, 2.78 + Math.sin(a) * 0.21, -2.96],
+        0.01,
+        thread,
+        4,
+      );
+    }
+    mesh.rod(
+      [x, 2.78, -2.95],
+      [x + Math.sign(x) * 0.09, 2.92, -2.95],
+      0.018,
+      polished,
+      5,
+    );
+  }
   // Curved front coaming supports handmade brass flight controls and rein guides.
   const coaming: Vec3[] = [];
   for (let i = 0; i <= 28; i++) {
@@ -514,4 +632,13 @@ export function createCarriage(): ModelPart {
   mesh.ellipsoid([-0.18, 2.69, -2.88], [0.18, 0.045, 0.18], darkWood, 14, 6);
   for (const side of [-1, 1]) lantern(mesh, side * 2.15);
   return part(mesh.build());
+}
+
+/** Five reusable stages keep cargo changes out of the per-frame geometry path. */
+export function createCargoStages() {
+  return Array.from({ length: 5 }, (_, index) => {
+    const builder = new MeshBuilder();
+    cargo(builder, index / 4);
+    return builder.build();
+  });
 }

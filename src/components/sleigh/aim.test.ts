@@ -168,3 +168,15 @@ test("touch dragging starts from the existing aim and clamps at the aim limits",
   assert.deepEqual(dragAim(start, 100, -100), {yaw: 1.8, elevation: 0.55, power: 36});
   assert.deepEqual(dragAim(start, Number.NaN, Infinity), start);
 });
+
+test("a backwards free-flight throw inherits the lateral and vertical components of the actual velocity", () => {
+  const previous = {...startFlight(createFlight()), yaw: Math.PI, distance: 500};
+  const current = {...previous, elapsed: 0.05, distance: 498, altitude: previous.altitude + 0.25, x: previous.x + 0.5,
+    velocity: [10, 5, 40] as [number,number,number]};
+  assert.deepEqual(makeThrowSource(current, previous, 0.05).velocity, current.velocity);
+  const local = {...createAim(), kind: "magic" as const};
+  assert.equal(worldThrowAim(local, Math.PI).kind, "magic");
+  assert.equal(keyboardAim(local, 1, 0, 0.01).kind, "magic");
+  assert.equal(smoothAim(createAim(), local, 0.01).kind, "magic");
+  assert.equal(dragAim(local, 0, 0).kind, "magic");
+});

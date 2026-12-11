@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { STRIDE } from "./geometry.ts";
-import { createWorld, terrainHeight } from "./world.ts";
-import { streamCenter, pathCenter, valleyCenter, valleyWidth, valleyHeading, valleyFloor } from "./terrain.ts";
+import { createWorld, terrainHeight, obstaclesForTile } from "./world.ts";
+import { streamCenter, pathCenter, valleyCenter, valleyWidth, valleyHeading, valleyFloor, iceWidth } from "./terrain.ts";
 import { housesForTile } from "./houses.ts";
 import { WORLD_TILE_LENGTH, ROUTE_LENGTH } from "./route.ts";
 
@@ -62,7 +62,7 @@ test("the valley bends through varied but flyable rolling floors", () => {
   for (let distance = 0; distance <= ROUTE_LENGTH; distance += 40) {
     const z = -distance, centre = valleyCenter(z);
     centres.push(centre); floors.push(valleyFloor(z));
-    assert.ok(valleyWidth(z) >= 140 && valleyWidth(z) <= 220);
+    assert.ok(valleyWidth(z) >= 120 && valleyWidth(z) <= 220);
     assert.ok(Math.abs(valleyHeading(z)) < 0.25);
     for (const offset of [-110, -60, 0, 60, 110]) {
       const height = terrainHeight(centre + offset, z);
@@ -113,6 +113,35 @@ test("neighboring full and far chunks share exact border heights, normals and co
       values.forEach((value, index) => {
         if (index !== 1) assert.ok(Math.abs(value - actual[index]) < 1e-5, `seam differs at ${x}, ${index}`);
       });
+    }
+  }
+});
+
+test("Isfjorden widens into a frozen inlet with an unobstructed ice surface", () => {
+  assert.ok(iceWidth(-10300) > 34);
+  assert.ok(iceWidth(-7200) < 3);
+  const z = -10300;
+  for (const dx of [-25, 0, 25])
+    assert.equal(terrainHeight(streamCenter(z) + dx, z), valleyFloor(z) - 1);
+});
+
+test("collision scenery matches rendered trees, stays seeded and clears both snow strips", () => {
+  for (const [tile, chunk] of [[0, world], [1, next]] as const) {
+    const obstacles = obstaclesForTile(tile);
+    const trees = obstacles.filter((o) => o.kind === "tree" && o.radius !== 1.4);
+    assert.equal(trees.length * 6, chunk.trees.length);
+    for (let i = 0; i < trees.length; i += 50) {
+      assert.ok(Math.abs(trees[i].x - chunk.trees[i * 6]) < 0.001);
+      assert.ok(Math.abs(trees[i].z - (chunk.trees[i * 6 + 2] - tile * WORLD_TILE_LENGTH)) < 0.001);
+    }
+    assert.ok(obstacles.some((o) => o.kind === "landmark"));
+    assert.notDeepEqual(obstaclesForTile(tile, 147)[0], obstacles[0]);
+  }
+  for (const tile of [-1, 7]) {
+    for (const o of obstaclesForTile(tile, 147)) {
+      const d = 250 - o.z;
+      if ((d >= 0 && d <= 200) || (d >= 17400 && d <= 18000))
+        assert.ok(Math.abs(o.x - valleyCenter(o.z)) > 16 + o.radius, o.kind);
     }
   }
 });

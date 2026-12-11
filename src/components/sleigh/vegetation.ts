@@ -252,3 +252,29 @@ export function createFir(
   }
   return mesh.build();
 }
+
+/** Silver birch with dark bark seams and snow settling on its upward-facing forks. */
+export function addBirch(mesh: MeshBuilder, x: number, y: number, z: number, seed: number) {
+  const bark = colour(0xc4c6bf), scar = colour(0x433e38);
+  const height = 9 + random(seed) * 6;
+  const lean = random(seed + 2) * 2 - 1;
+  const trunkPoint = (t: number): Vec3 => [x + lean * t * t, y + height * t, z + t * 0.7];
+  for (let i = 0; i < 7; i++) {
+    const a = trunkPoint(i / 7), b = trunkPoint((i + 1) / 7);
+    const radius = 0.27 - i * 0.033;
+    mesh.rod(a, b, radius, bark, 5, radius - 0.033);
+    mesh.rod(a, [a[0], a[1] + 0.12, a[2]], radius + 0.01, scar, 5);
+    if (i < 2) continue;
+    for (const side of [-1, 1]) {
+      const angle = i * 2.4 + side + seed;
+      const reach = 5 - i * 0.44;
+      const end: Vec3 = [a[0] + Math.sin(angle) * reach, a[1] + reach, a[2] + Math.cos(angle) * reach];
+      mesh.rod(a, end, 0.11, scar, 4, 0.016);
+      mesh.rod([a[0], a[1] + 0.14, a[2]], [end[0], end[1] + 0.04, end[2]], 0.09, powder, 4, 0.01);
+      for (let j = 1; j < 4; j++) {
+        const fork = a.map((v, k) => v + (end[k] - v) * j / 4) as Vec3;
+        mesh.rod(fork, [fork[0] + side * 0.65, fork[1] + 1.6, fork[2] + 0.3], 0.048, scar, 3, 0.006);
+      }
+    }
+  }
+}

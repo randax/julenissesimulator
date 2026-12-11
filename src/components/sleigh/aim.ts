@@ -39,6 +39,7 @@ export function keyboardAim(
       0.55,
     ),
     power: clamp(finite(aim.power, 36), 36, 58),
+    ...(aim.kind && {kind: aim.kind}),
   };
 }
 
@@ -53,6 +54,7 @@ export function smoothAim(current: Aim, target: Aim, dt: number): Aim {
     yaw: current.yaw + (yaw - current.yaw) * blend,
     elevation: current.elevation + (elevation - current.elevation) * blend,
     power: current.power + (bounded.power - current.power) * blend,
+    ...(target.kind && {kind: target.kind}),
   };
 }
 
@@ -62,6 +64,7 @@ export function dragAim(start: Aim, dxNormalized: number, dyNormalized: number):
     yaw: clamp(start.yaw + finite(dxNormalized) * 2.4, -1.8, 1.8),
     elevation: clamp(start.elevation - finite(dyNormalized) * 1.2, -0.95, 0.55),
     power: start.power,
+    ...(start.kind && {kind: start.kind}),
   };
 }
 
@@ -76,6 +79,7 @@ export function worldThrowAim(aim: Aim, yaw: number): Aim {
     yaw: Math.atan2(Math.sin(angle), Math.cos(angle)),
     elevation: finite(aim.elevation, -0.25),
     power: finite(aim.power, 36),
+    ...(aim.kind && {kind: aim.kind}),
   };
 }
 
@@ -97,7 +101,6 @@ export function makeThrowSource(
     previous.phase === "flying" &&
     current.lives === previous.lives &&
     Number.isFinite(dt) && dt > 0 && dt <= 0.1 + 1e-9 &&
-    current.distance >= previous.distance &&
     current.elapsed >= previous.elapsed &&
     validVelocity
   ) {

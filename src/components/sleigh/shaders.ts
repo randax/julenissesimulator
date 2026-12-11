@@ -2,9 +2,12 @@ import { TERRAIN_CHANNELS_GLSL } from "./terrain.ts";
 const INSTANCE = `
  attribute vec4 aInstance;
  attribute float aAngle;
- uniform bool uInstanced;
+ uniform bool uInstanced;uniform vec2 uBreeze;
  vec3 rotateTree(vec3 p){float c=cos(aAngle),s=sin(aAngle);return vec3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);}
- vec3 instancePosition(vec3 p){return rotateTree(p*aInstance.w)+aInstance.xyz;}
+ vec3 instancePosition(vec3 p){vec3 q=rotateTree(p*aInstance.w)+aInstance.xyz;
+   float bend=p.y*.04;
+   q.x+=bend*bend*uBreeze.y*sin(uBreeze.x*1.35+aInstance.x*.035+aInstance.z*.02618);
+   return q;}
 `;
 const NOISE = `
  float hash(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
@@ -28,7 +31,7 @@ export const VERTEX = `
 export const FRAGMENT = `
  precision highp float;
  varying vec3 vColour;varying vec3 vNormal;varying vec3 vWorld;varying vec3 vSurface;varying float vDepth;varying float vEmission;varying vec4 vShadow;
- uniform vec3 uLantern;uniform vec3 uCamera;uniform sampler2D uShadowMap;uniform vec4 uWarmLights[6];uniform vec4 uEnvironment;uniform vec4 uWeather;uniform vec3 uLightDirection;uniform float uRenderOrigin;
+ uniform vec3 uLantern;uniform vec3 uCamera;uniform sampler2D uShadowMap;uniform vec4 uWarmLights[6];uniform vec4 uEnvironment;uniform vec4 uWeather;uniform vec3 uLightDirection;uniform float uRenderOrigin;uniform float uShadowTexel;uniform float uQuality;
  ${NOISE}
  ${TERRAIN_CHANNELS_GLSL}
  float unpackDepth(vec4 value){return dot(value,vec4(1.0/16777216.0,1.0/65536.0,1.0/256.0,1.0))*(255.0/256.0);}
@@ -36,10 +39,11 @@ export const FRAGMENT = `
   vec3 p=vShadow.xyz/vShadow.w*.5+.5;
   if(p.x<0.0||p.x>1.0||p.y<0.0||p.y>1.0||p.z>1.0)return 1.0;
   float result=0.0;float bias=.0011+(.0008*(1.0-abs(normal.y)));
-  for(int x=0;x<2;x++)for(int y=0;y<2;y++){
-   vec2 uv=p.xy+(vec2(float(x),float(y))-.5)*1.3/1024.0;
+  if(uQuality<.5)return step(p.z-bias,unpackDepth(texture2D(uShadowMap,p.xy)));
+  for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
+   vec2 uv=p.xy+(vec2(float(x),float(y)))*1.28*uShadowTexel;
    result+=step(p.z-bias,unpackDepth(texture2D(uShadowMap,uv)));
-  }return result*.25;
+  }return result/9.0;
  }
  void main(){
   vec3 normal=normalize(vNormal);if(!gl_FrontFacing)normal=-normal;
@@ -51,9 +55,9 @@ export const FRAGMENT = `
   vec3 lightDirection=normalize(uLightDirection);
   float sunlight=max(dot(normal,lightDirection),0.0)*visibility(normal);
   float skylight=max(normal.y,0.0);
-  vec3 ambient=mix(vec3(.045,.067,.12),vec3(.34,.42,.55),uEnvironment.x);
+  vec3 ambient=mix(vec3(.10,.15,.25),vec3(.31,.405,.54),uEnvironment.x);
   vec3 direct=mix(vec3(.13,.19,.32),vec3(.55,.48,.40),uEnvironment.x)*(1.0-uEnvironment.w*.48);
-  vec3 skyLight=mix(vec3(.025,.045,.085),vec3(.14,.18,.24),uEnvironment.x);
+  vec3 skyLight=mix(vec3(.05,.079,.14),vec3(.17,.205,.25),uEnvironment.x);
   vec3 lighting=ambient+sunlight*direct+skylight*skyLight;
   lighting+=vec3(.018,.047,.038)*uEnvironment.z*skylight;
   vec3 lamp=uLantern-vWorld;
@@ -72,7 +76,8 @@ export const FRAGMENT = `
   float riverCenter=streamCenterAt(globalZ);
   float roadCenter=pathCenterAt(globalZ);
   float ground=snow*(1.0-smoothstep(4.5,7.0,vWorld.y-valleyFloorAt(globalZ)))*smoothstep(.65,.9,normal.y);
-  float river=(1.0-smoothstep(1.9,2.4,abs(vWorld.x-riverCenter)))*ground;
+  float iceWidth=iceWidthAt(globalZ);
+  float river=(1.0-smoothstep(iceWidth-.35,iceWidth+.35,abs(vWorld.x-riverCenter)))*ground;
   float road=(1.0-smoothstep(5.5,7.0,abs(vWorld.x-roadCenter)))*ground;
   albedo=mix(albedo,vec3(.78,.83,.92),road*.50);
   float track=1.0-smoothstep(.045,.14,abs(abs(vWorld.x-roadCenter)-2.0));
@@ -93,12 +98,33 @@ export const FRAGMENT = `
   lit+=vec3(.12,.14,.18)*sparkle*snow*close;
   float metal=step(.66,vColour.r)*(1.0-smoothstep(.50,.60,vColour.b))*step(.40,vColour.g)*(1.0-step(.5,vEmission));
   lit+=vec3(.32,.24,.14)*pow(max(dot(normal,normalize(lightDirection+viewDirection)),0.0),44.0)*metal;
+  // Fine crystals and elongated splits in the ice catch the low winter sun.
+  if(river>.001){
+    vec2 iceUv=vec2(vWorld.x,globalZ);
+    float crack=1.0-smoothstep(.0,.023,abs(noise(iceUv*vec2(.22,.07)+fbm(iceUv*.42)*.19)-.51));
+    vec3 reflected=reflect(-viewDirection,normalize(normal+detail*.045));
+    float fresnel=.15+.7*pow(1.0-clamp(dot(normal,viewDirection),0.0,1.0),3.0);
+    vec3 reflection=mix(vec3(.07,.15,.25),vec3(.46,.68,.88),uEnvironment.x);
+    reflection+=vec3(.13,.62,.46)*uEnvironment.z*(.4+.6*sin(reflected.x*17.0+reflected.z*4.0));
+    reflection+=vec3(1.0,.76,.54)*pow(max(dot(reflected,lightDirection),0.0),52.0);
+    lit=mix(lit,reflection,river*fresnel)+crack*river*vec3(.17,.22,.26)*close;
+  }
+  float glitter=pow(max(grain,0.0),22.0)*smoothstep(.2,.85,sunlight);
+  lit+=vec3(.87,.93,1.0)*glitter*snow*close;
+  // Warm grazing light outlines the silhouettes of dark wool, fur and timber.
+  float rim=pow(1.0-clamp(dot(normal,viewDirection),0.0,1.0),3.0);
+  lit+=rim*(1.0-snow)*vec3(.20,.16,.12)*(.3+sunlight)*close;
   float distanceFog=1.0-exp(-vDepth*uWeather.w*.001);
   float valleyMist=exp(-max(vWorld.y,0.0)*.022)*(1.0-exp(-vDepth*.003))* (.09+fbm(vWorld.xz*.003)*.17);
-  float hangingMist=exp(-pow((vWorld.y-55.0)/55.0,2.0))*(1.0-exp(-vDepth*.002))*.16;
+  float hangingMist=exp(-pow(abs(vWorld.y-55.0)/55.0,2.0))*(1.0-exp(-vDepth*.002))*.16;
   float fog=clamp(distanceFog+valleyMist+hangingMist,0.0,.96);
   vec3 fogColour=mix(vec3(.59,.68,.81),vec3(.65,.71,.82),smoothstep(60.0,300.0,vWorld.y));
-  fogColour=mix(vec3(.035,.055,.11),fogColour,uEnvironment.x);
+  fogColour=mix(vec3(.09,.14,.25),fogColour,uEnvironment.x);
+  float shaft=pow(max(dot(-viewDirection,lightDirection),0.0),10.0)*uEnvironment.x;
+  fogColour+=vec3(.35,.18,.055)*shaft;
+  float cloudBank=exp(-pow(abs(vWorld.y-148.0)*.036,2.0))*uEnvironment.w;
+  float wisps=smoothstep(.26,.77,fbm(vec2(vWorld.x,globalZ)*.006));
+  fog+=cloudBank*wisps*(1.0-fog)*(1.0-exp(-vDepth*.009))*.86;
   vec3 result=mix(lit,fogColour,fog);
   gl_FragColor=vec4(pow(max(result,vec3(0.0)),vec3(.94)),1.0);
  }
@@ -107,7 +133,7 @@ export const DEPTH_VERTEX = `attribute vec3 aPosition;uniform mat4 uModel;unifor
 export const DEPTH_FRAGMENT = `precision highp float;void main(){vec4 encoded=fract(gl_FragCoord.z*vec4(16777216.0,65536.0,256.0,1.0));encoded-=encoded.xxyz*vec4(0.0,1.0/256.0,1.0/256.0,1.0/256.0);gl_FragColor=encoded*(256.0/255.0);}`;
 export const SKY_VERTEX = `attribute vec2 aPosition;varying vec2 vUv;void main(){vUv=aPosition*.5+.5;gl_Position=vec4(aPosition,1.0,1.0);}`;
 export const SKY_FRAGMENT = `
- precision highp float;varying vec2 vUv;uniform float uHorizon;uniform float uAspect;uniform float uTime;uniform vec2 uSolar;uniform vec4 uEnvironment;uniform vec4 uWeather;
+ precision highp float;varying vec2 vUv;uniform float uHorizon;uniform float uAspect;uniform float uAzimuth;uniform float uTime;uniform vec2 uSolar;uniform vec4 uEnvironment;uniform vec4 uWeather;
  ${NOISE}
  void main(){
   float height=clamp((vUv.y-uHorizon)/max(1.0-uHorizon,.1),0.0,1.0);
@@ -116,8 +142,17 @@ export const SKY_FRAGMENT = `
   vec3 nightSky=mix(vec3(.035,.065,.14),vec3(.006,.014,.045),height);
   vec3 sky=mix(nightSky,daySky,day);
   float twilight=exp(-abs(uSolar.x)*6.0);
-  float sunset=exp(-pow((vUv.y-uHorizon-.025)*9.5,2.0))*exp(-pow((vUv.x-.35)*1.35,2.0))*twilight;
-  sky+=vec3(.34,.10,.025)*sunset;
+  float sunset=exp(-pow(abs(vUv.y-uHorizon-.025)*9.5,2.0))*exp(-pow(abs(vUv.x-.35)*1.35,2.0))*twilight;
+  sky+=vec3(.39,.16,.09)*sunset;
+  vec2 sunUv=vec2(.29-.42*sin(uAzimuth),uHorizon+.08+.27*max(uSolar.x,0.0));
+  vec2 towardSun=(vUv-sunUv)*vec2(uAspect,1.0);
+  float solarDistance=length(towardSun);
+  float sunVisible=day*(1.0-cloudCover*.8)*smoothstep(-.3,.2,cos(uAzimuth));
+  vec3 sunTint=mix(vec3(1.0,.49,.26),vec3(1.0,.86,.66),day);
+  sky+=sunTint*sunVisible*(.32*exp(-solarDistance*6.0)+.90*(1.0-smoothstep(.014,.017,solarDistance)));
+  float beamAngle=atan(towardSun.y,towardSun.x);
+  float beam=noise(vec2(cos(beamAngle)*22.0,sin(beamAngle)*22.0+uTime*.03));
+  sky+=sunTint*beam*beam*exp(-solarDistance*3.5)*sunVisible*.15;
   vec2 celestial=vec2(.73,uHorizon+.10+max(-uSolar.x,0.0)*.17);
   vec2 moonDelta=(vUv-celestial)*vec2(uAspect,1.0);
   float moonDistance=length(moonDelta);
@@ -126,9 +161,14 @@ export const SKY_FRAGMENT = `
   sky+=vec3(.08,.12,.22)*exp(-moonDistance*18.0)*night;
   if(vUv.y>uHorizon-.08){
     vec2 p=vec2(vUv.x*7.0+uTime*.003,vUv.y*21.0+uTime*.0006);
+    p.x+=sin(uAzimuth)*2.4;
     float cloud=fbm(p+vec2(fbm(p*.35)*2.0,0.0));
+    float wisp=fbm(p*vec2(.51,2.3)+uTime*.003);
+    cloud=cloud*.74+wisp*.26;
+    cloudCover=max(cloudCover,.28);
     float opacity=smoothstep(.25,.72,cloud)*smoothstep(uHorizon-.08,uHorizon+.15,vUv.y)*cloudCover*.95;
     vec3 cloudColour=mix(vec3(.05,.08,.14),mix(vec3(.50,.59,.71),vec3(.89,.85,.84),smoothstep(.35,.75,cloud)),day);
+    cloudColour+=sunTint*sunVisible*exp(-solarDistance*4.0)*smoothstep(.40,.65,cloud)*.35;
     sky=mix(sky,cloudColour,opacity);
     vec2 starGrid=vUv*vec2(430.0*uAspect,430.0),cell=floor(starGrid),local=fract(starGrid)-.5;
     float starSeed=hash(cell);
@@ -137,20 +177,24 @@ export const SKY_FRAGMENT = `
     if(uEnvironment.z>.01){
       vec3 aurora=vec3(0.0);
       for(int layer=0;layer<3;layer++){
-        float l=float(layer),x=vUv.x;
+        float l=float(layer),x=vUv.x+sin(uAzimuth)*.32;
         float base=uHorizon+.075+l*.045+sin(x*5.8+uTime*.075+l*1.7)*.046+sin(x*13.0-uTime*.045+l)*.016;
         float rise=vUv.y-base;
         float folds=.28+.72*pow(noise(vec2(x*86.0+sin(x*13.0+uTime*.08)*2.0,uTime*.035+l*9.0)),2.0);
-        float curtain=smoothstep(-.006,.018,rise)*(1.0-smoothstep(.065,.24,rise))*exp(-max(rise,0.0)*5.0)*folds*.47;
+        float curtain=smoothstep(-.006,.018,rise)*(1.0-smoothstep(.065,.24,rise))*exp(-max(rise,0.0)*5.0)*folds*.65;
         float edge=exp(-abs(rise)*155.0)*.19;
         vec3 lower=mix(vec3(.09,.91,.40),vec3(.03,.64,.88),l*.30);
         vec3 colour=mix(lower,vec3(.43,.16,.78),smoothstep(.08,.22,rise));
-        float span=smoothstep(.0,.12,x)*(1.0-smoothstep(.91,1.0,x));
+        float span=smoothstep(.0,.09,vUv.x)*(1.0-smoothstep(.93,1.0,vUv.x));
         aurora+=colour*(curtain+edge)*span;
       }
       sky+=aurora*uEnvironment.z*(1.0-opacity*.75);
     }
   }
+  float meteor=fract(uTime*.053);
+  vec2 streak=(vUv-vec2(.77-meteor*.62,.95-meteor*.22))*vec2(uAspect,1.0);
+  float tail=exp(-abs(streak.y-streak.x*.355/uAspect)*750.0)*exp(-abs(streak.x)*28.0);
+  sky+=vec3(.63,.82,1.0)*tail*night*smoothstep(.0,.03,meteor)*(1.0-smoothstep(.32,.45,meteor));
   sky=mix(sky,sky*.74+vec3(.045,.055,.07),cloudCover*.24);
   gl_FragColor=vec4(sky,1.0);
  }
@@ -166,5 +210,63 @@ export const SNOW_VERTEX = `
  }
 `;
 export const SNOW_FRAGMENT = `precision highp float;varying float vAlpha;uniform float uNight;uniform vec4 uWeather;void main(){vec2 p=gl_PointCoord-.5;p.x+=p.y*uWeather.y*.035;float a=1.0-smoothstep(.12,.5,length(p*vec2(1.25,.78)));gl_FragColor=vec4(mix(vec3(.94,.96,1.0),vec3(.72,.81,.96),uNight),a*vAlpha);}`;
-export const GLOW_VERTEX = `attribute vec4 aGlow;uniform mat4 uViewProjection;uniform float uPixelRatio;uniform float uOffsetZ;uniform float uNight;varying float vAlpha;void main(){vec4 clip=uViewProjection*vec4(aGlow.xyz+vec3(0.0,0.0,uOffsetZ),1.0);gl_Position=clip;gl_PointSize=clamp(1100.0*aGlow.w/max(clip.w,1.0),2.0,95.0)*uPixelRatio;vAlpha=.15+uNight*.16;}`;
+export const GLOW_VERTEX = `attribute vec4 aGlow;uniform mat4 uViewProjection;uniform float uPixelRatio;uniform float uOffsetZ;uniform float uNight;varying float vAlpha;void main(){vec4 clip=uViewProjection*vec4(aGlow.xyz+vec3(0.0,0.0,uOffsetZ),1.0);gl_Position=clip;gl_PointSize=clamp(1100.0*aGlow.w/max(clip.w,1.0),2.0,95.0)*uPixelRatio;vAlpha=.19+uNight*.31;}`;
 export const GLOW_FRAGMENT = `precision mediump float;varying float vAlpha;void main(){float radius=length(gl_PointCoord-.5)*2.0;float glow=exp(-radius*radius*5.0)*(1.0-smoothstep(.2,1.0,radius));gl_FragColor=vec4(1.0,.46,.09,glow*vAlpha);}`;
+
+
+// A single textured pass keeps multisampling on the main framebuffer.
+export const FINISH_FRAGMENT = `
+ precision highp float;
+ varying vec2 vUv;
+ uniform sampler2D uImage;
+ uniform vec2 uPixel;
+ uniform float uNight;
+ uniform float uFocus;
+ vec3 bright(vec3 c){return c*max(0.0,max(c.r,c.b)-.79);}
+ void main() {
+  vec3 base=texture2D(uImage,vUv).rgb;
+  vec3 neighbours=vec3(0.0),bloom=vec3(0.0);
+  for(int i=0;i<8;i++){
+   float a=float(i)*.78539816;
+   vec2 d=vec2(cos(a),sin(a))*uPixel;
+   vec3 nearColour=texture2D(uImage,vUv+d*2.1).rgb;
+   neighbours+=nearColour;
+   bloom+=bright(nearColour)+bright(texture2D(uImage,vUv+d*6.0).rgb);
+  }
+  vec2 center=vUv-.5;
+  float vignette=dot(center,center);
+  vec3 graded=mix(base,neighbours*.125,smoothstep(.03,.3,vignette)*uFocus);
+  graded+=bloom*(.023+.058*uNight);
+  graded*=1.0-.25*vignette;
+  graded=mix(graded,graded*graded*(3.0-2.0*graded),.09);
+  // Keep the original scene intact on platforms without a readable drawing buffer.
+  float copied=step(.00001,dot(base,vec3(1.0)));
+  gl_FragColor=vec4(graded,copied);
+ }
+`;
+
+// Negative radii are cool, diffusing vapour. Positive radii are magic embers.
+export const MOTES_VERTEX = `
+ attribute vec4 aMote;
+ uniform mat4 uViewProjection;
+ uniform float uPixelRatio;
+ varying float vKind;
+ void main(){
+   vec4 p=uViewProjection*vec4(aMote.xyz,1.0);
+   gl_Position=p;
+   gl_PointSize=clamp(abs(aMote.w)*650.0/max(p.w,1.0),1.0,90.0)*uPixelRatio;
+   vKind=sign(aMote.w);
+ }
+`;
+export const MOTES_FRAGMENT = `
+ precision mediump float;
+ varying float vKind;
+ uniform float uNight;
+ void main(){
+  vec2 p=gl_PointCoord-.5;
+  float r=length(p)*2.0;
+  float fade=1.0-smoothstep(.12,1.0,r);
+  if(vKind<0.0)gl_FragColor=vec4(mix(vec3(.97,.99,1.0),vec3(.65,.76,.91),uNight),fade*.105);
+  else gl_FragColor=vec4(1.0,.71,.25,fade*.92);
+ }
+`;

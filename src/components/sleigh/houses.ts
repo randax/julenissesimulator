@@ -1,5 +1,5 @@
 import { LAUNCH_APPROACH, ROUTE_LENGTH, WORLD_TILE_LENGTH } from "./route.ts";
-import { terrainHeight, valleyCenter, valleyWidth, valleyHeading } from "./terrain.ts";
+import { terrainHeight, valleyCenter, valleyWidth, valleyHeading, iceWidth, streamCenter } from "./terrain.ts";
 
 export interface HousePlacement {
   id: number;
@@ -18,14 +18,15 @@ const random = (seed: number) => {
   return value - Math.floor(value);
 };
 
-const layouts = new Map<number, readonly HousePlacement[]>();
+const layouts = new Map<string, readonly HousePlacement[]>();
 
 /** Irregular hamlets and isolated cabins use a unique deterministic seed per chunk. */
-export function housesForTile(tile: number): readonly HousePlacement[] {
-  const cached = layouts.get(tile);
+export function housesForTile(tile: number, runSeed = 0): readonly HousePlacement[] {
+  const key = runSeed + "/" + tile;
+  const cached = layouts.get(key);
   if (cached) return cached;
   const houses: HousePlacement[] = [];
-  const seed = tile * 104729 + 6841;
+  const seed = tile * 104729 + 6841 + Math.imul(runSeed, 7919);
   const count = 26 + Math.floor(random(seed + 5) * 11);
   const clusters = 3 + Math.floor(random(seed + 9) * 3);
   const centres = Array.from({ length: clusters }, (_, index) =>
@@ -46,6 +47,7 @@ export function housesForTile(tile: number): readonly HousePlacement[] {
     const width = 15 + r(31) * 10;
     const depth = width * (0.76 + r(32) * 0.23);
     const radius = Math.hypot(width / 2 + 1.5, depth / 2 + 1.5);
+    if (Math.abs(x - streamCenter(globalZ)) < iceWidth(globalZ) + radius + 2) continue;
     if (houses.some((house) => Math.hypot(house.x - x, house.z - z) <
       radius + Math.hypot(house.width / 2 + 1.5, house.depth / 2 + 1.5) + 7)) continue;
     houses.push({
@@ -54,7 +56,8 @@ export function housesForTile(tile: number): readonly HousePlacement[] {
       yaw: -side * 1.1 - valleyHeading(globalZ) + (r(34) - 0.5) * 1.35,
     });
   }
-  layouts.set(tile, houses);
+  if (layouts.size >= 48) layouts.delete(layouts.keys().next().value!);
+  layouts.set(key, houses);
   return houses;
 }
 
@@ -63,26 +66,23 @@ export const HOUSE_LAYOUT = housesForTile(0);
 
 export interface DeliveryTarget extends Omit<HousePlacement, "id"> {
   id: string;
+  secret?: boolean;
   localId: number;
   tile: number;
   distance: number;
 }
 
 /** Physical world coordinates stay continuous while the renderer recycles tiles. */
-export const DELIVERY_TARGETS: readonly DeliveryTarget[] = (() => {
+export function createTargets(seed: number, startTile = 0, endTile = 7): DeliveryTarget[] {
   const targets: DeliveryTarget[] = [];
-  for (
-    let tile = -1;
-    tile <= Math.ceil(ROUTE_LENGTH / WORLD_TILE_LENGTH);
-    tile++
-  ) {
-    for (const house of housesForTile(tile)) {
+  for (let tile = startTile; tile <= endTile; tile++) {
+    for (const house of housesForTile(tile, seed)) {
       const z = house.z - tile * WORLD_TILE_LENGTH;
       const distance = LAUNCH_APPROACH - z;
-      if (distance < 0 || distance > ROUTE_LENGTH) continue;
       targets.push({
         ...house,
         id: `${tile}:${house.id}`,
+        secret: house.id > 0 && house.id % 11 === 0 && Math.abs(house.x-valleyCenter(z))>85,
         localId: house.id,
         tile,
         z,
@@ -91,7 +91,11 @@ export const DELIVERY_TARGETS: readonly DeliveryTarget[] = (() => {
     }
   }
   return targets.sort((a, b) => a.distance - b.distance);
-})();
+}
+
+export const DELIVERY_TARGETS: readonly DeliveryTarget[] = createTargets(0).filter(
+  (house) => house.distance >= 0 && house.distance <= ROUTE_LENGTH,
+);
 
 export const DELIVERY_TARGET_COUNT = DELIVERY_TARGETS.length;
 
@@ -99,8 +103,9 @@ export function targetsNear(
   progress: number,
   ahead = 900,
   behind = 200,
+  targets: readonly DeliveryTarget[] = DELIVERY_TARGETS,
 ): DeliveryTarget[] {
-  return DELIVERY_TARGETS.filter((target) => {
+  return targets.filter((target) => {
     const relativeDistance = target.distance - progress;
     return relativeDistance >= -behind && relativeDistance <= ahead;
   });

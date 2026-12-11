@@ -5,7 +5,7 @@ import {
   type Colour,
   type Vec3,
 } from "./geometry.ts";
-import { WORLD_TILE_LENGTH } from "./route.ts";
+import { WORLD_TILE_LENGTH, LAUNCH_APPROACH } from "./route.ts";
 
 const snow = colour(0xd9e3f0);
 const pearl = colour(0xe8eaf0);
@@ -37,8 +37,17 @@ const mix = (a: Colour, b: Colour, amount: number): Colour =>
 export const valleyCenter = (z: number) =>
   Math.sin(z / 1370) * 105 + Math.sin(z / 610) * 44 + Math.sin(z / 2910) * 26;
 
+function region(z: number, start: number, end: number) {
+  const progress = LAUNCH_APPROACH - z;
+  return smooth(start - 300, start + 300, progress) * (1 - smooth(end - 300, end + 300, progress));
+}
+
+export const iceWidth = (z: number) =>
+  2.15 + region(z, 9000, 13000) * (48 + 12 * Math.sin(z / 250));
+
 export const valleyWidth = (z: number) =>
-  180 + Math.sin(z / 1830 + 0.8) * 25 + Math.sin(z / 740) * 15;
+  180 + Math.sin(z / 1830 + 0.8) * 25 + Math.sin(z / 740) * 15 -
+  28 * region(z, 6000, 9000) + 12 * region(z, 9000, 13000);
 
 export const valleyFloor = (z: number) =>
   6.5 + Math.sin(z / 1620 + 0.3) * 4.0 + Math.sin(z / 510) * 2.1;
@@ -48,7 +57,11 @@ export const TERRAIN_CHANNELS_GLSL = `
   float valleyCenterAt(float z){return sin(z/1370.0)*105.0+sin(z/610.0)*44.0+sin(z/2910.0)*26.0;}
   float valleyFloorAt(float z){return 6.5+sin(z/1620.0+.3)*4.0+sin(z/510.0)*2.1;}
   float streamCenterAt(float z){return valleyCenterAt(z)+sin(z/360.0)*15.0+sin(z/910.0)*7.0;}
-  float pathCenterAt(float z){return streamCenterAt(z)+18.0+sin(z/470.0+.5)*9.0;}
+  float iceWidthAt(float z){
+    float d=250.0-z;
+    return 2.15+smoothstep(8700.0,9300.0,d)*(1.0-smoothstep(12700.0,13300.0,d))*(48.0+12.0*sin(z/250.0));
+  }
+  float pathCenterAt(float z){return streamCenterAt(z)+15.85+iceWidthAt(z)+sin(z/470.0+.5)*9.0;}
 `;
 
 /** Clockwise from -Z, matching the sleigh's forward [sin(yaw), 0, -cos(yaw)]. */
@@ -60,7 +73,7 @@ export const valleyHeading = (z: number) => Math.atan2(
 export const streamCenter = (z: number) =>
   valleyCenter(z) + Math.sin(z / 360) * 15 + Math.sin(z / 910) * 7;
 export const pathCenter = (z: number) =>
-  streamCenter(z) + 18 + Math.sin(z / 470 + 0.5) * 9;
+  streamCenter(z) + 15.85 + iceWidth(z) + Math.sin(z / 470 + 0.5) * 9;
 
 /** Continuous world-space terrain, sampled identically by rendering and physics. */
 export function terrainHeight(x: number, z: number): number {
@@ -70,7 +83,8 @@ export function terrainHeight(x: number, z: number): number {
   const gentle = floor + Math.sin(relativeX * 0.022 + z * 0.006) * 0.8 +
     Math.sin(relativeX * 0.047 - z * 0.012) * 0.35 +
     (noise(x * 0.024, z * 0.024) - 0.5) * 0.7;
-  const bank = Math.exp(-(((channel - 5.5) / 2.3) ** 2)) * 0.7;
+  const width = iceWidth(z);
+  const bank = Math.exp(-(((channel - width - 3.35) / 2.3) ** 2)) * 0.7;
   const bed = Math.exp(-((channel / 2.8) ** 2)) * 1.5;
   const side = relativeX < 0 ? -1 : 1;
   const edge = Math.abs(relativeX) - valleyWidth(z);
@@ -90,7 +104,9 @@ export function terrainHeight(x: number, z: number): number {
     summits * smooth(65, 250, edge) + erosion * smooth(0, 65, edge));
   const drift = smooth(22, 145, Math.abs(relativeX)) *
     (noise(x * 0.025, z * 0.025) * 2.5 + Math.sin(z * 0.017 + relativeX * 0.021) * 1.1);
-  return gentle + bank - bed + drift + cliff;
+  const land = gentle + bank - bed + drift + cliff * (1 + region(z, 6000, 9000) * 0.38);
+  const ice = smooth(3, 12, width) * (1 - smooth(width - 5, width + 4, channel));
+  return land * (1 - ice) + (floor - 1) * ice;
 }
 
 function normalAt(x: number, z: number): Vec3 {
@@ -176,6 +192,7 @@ export function addTerrain(mesh: MeshBuilder, distant = false, tile = 0): void {
     const side = index % 2 ? -1 : 1;
     const z = -16 - hash(index + tile * 173, 17) * (WORLD_TILE_LENGTH - 32);
     const x = valleyCenter(z - origin) + side * (31 + hash(index + tile * 71, 5) * 130);
+    if (Math.abs(x - streamCenter(z - origin)) < iceWidth(z - origin) + 4) continue;
     const radius = 1.8 + hash(index, 21) * 4.3;
     const y = terrainHeight(x, z - origin);
     mesh.ellipsoid(

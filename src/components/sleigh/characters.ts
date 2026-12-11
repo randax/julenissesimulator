@@ -15,6 +15,8 @@ export interface PassengerRig {
   leftArm: ModelPart;
   rightArm: ModelPart;
   scarf?: ModelPart;
+  smile: ModelPart;
+  lids: ModelPart;
 }
 
 const ivory = colour(0xe1d9c5);
@@ -314,6 +316,48 @@ function createHead(julius: boolean): ModelPart {
             4,
           );
         }
+      // Several tapered curling fibres per lock break up the smooth cap silhouette.
+      for (let index = 0; index < 32; index++) {
+        const angle = -1.83 + (index * 3.66) / 31;
+        const curl: Vec3[] = [];
+        for (let i = 0; i <= 5; i++) {
+          const t = i / 5;
+          const radius = 0.407 + 0.036 * Math.sin(t * 4 + index);
+          curl.push([
+            Math.sin(angle) * radius + Math.sin(t * 5 + index) * 0.034,
+            0.01 - t * (0.23 + 0.095 * Math.cos(index)),
+            Math.cos(angle) * radius + t * 0.024,
+          ]);
+        }
+        chain(
+          builder,
+          curl,
+          index % 4 ? 0.018 : 0.026,
+          index % 3 ? hair : colour(julius ? 0xbfb69e : 0x655a49),
+          4,
+        );
+      }
+      for (const side of [-1, 1]) {
+        // Curved double glints on the goggles make the glass legible in profile.
+        chain(
+          builder,
+          [
+            [side * 0.12, 0.18, -0.516],
+            [side * 0.185, 0.215, -0.514],
+            [side * 0.265, 0.206, -0.513],
+          ],
+          0.01,
+          colour(0xe6f3ed),
+          5,
+        );
+        builder.ellipsoid(
+          [side * 0.25, -0.115, -0.404],
+          [0.096, 0.054, 0.023],
+          colour(julius ? 0xcc876c : 0xc78b75),
+          10,
+          5,
+        );
+      }
       if (julius) {
         const beard = colour(0xe7e1d0),
           highlight = colour(0xf0ead9);
@@ -350,6 +394,29 @@ function createHead(julius: boolean): ModelPart {
         for (let lock = 0; lock < 19; lock++) {
           const x = ((lock - 9) / 9) * 0.31;
           const end = -0.98 - Math.cos(x * 4) * 0.2;
+          for (const sign of [-1, 1]) {
+            let last: Vec3 = [x, -0.29, -0.46];
+            for (let i = 1; i <= 7; i++) {
+              const t = i / 7;
+              const next: Vec3 = [
+                x * (1 - 0.68 * t * t) + sign * 0.018 * Math.sin(lock + t * 8),
+                -0.29 + (end + 0.29) * t,
+                -0.49 +
+                  0.18 * t * t -
+                  0.085 * Math.sin(Math.PI * t) +
+                  0.02 * Math.cos(t * 9 + lock),
+              ];
+              builder.rod(
+                last,
+                next,
+                0.014 - t * 0.007,
+                sign === 1 ? highlight : beard,
+                4,
+                0.012 - t * 0.007,
+              );
+              last = next;
+            }
+          }
           chain(
             builder,
             [
@@ -461,6 +528,18 @@ function createArm(julius: boolean, side: number): ModelPart {
           [x + 0.018, wrist[1] + 0.07, wrist[2] - 0.1],
           0.006,
           colour(0xa69a7e),
+          4,
+        );
+      }
+      for (let stitch = 0; stitch < 9; stitch++) {
+        const a = (stitch * Math.PI) / 4.5;
+        const x = wrist[0] + Math.cos(a) * 0.163,
+          y = wrist[1] + Math.sin(a) * 0.138;
+        builder.rod(
+          [x, y, wrist[2] + 0.07],
+          [x, y, wrist[2] - 0.01],
+          0.011,
+          julius ? colour(0xa06343) : colour(0x73816b),
           4,
         );
       }
@@ -664,7 +743,19 @@ export function createPassenger(julius: boolean, position: Vec3): PassengerRig {
   if (!julius) {
     scarf = mesh(
       (builder) => {
-        const wool = colour(0x60695d);
+        const wool = colour(0x385a4d);
+        for (let row = 0; row < 3; row++) {
+          const trim: Vec3[] = [];
+          for (let i = 0; i <= 20; i++) {
+            const a = (i * Math.PI) / 10;
+            trim.push([
+              Math.sin(a) * 0.35,
+              0.06 - row * 0.055,
+              Math.cos(a) * 0.32,
+            ]);
+          }
+          chain(builder, trim, 0.038, row === 1 ? colour(0xb99865) : wool, 5);
+        }
         builder.ellipsoid([0, 0, 0], [0.34, 0.12, 0.3], wool, 16, 7);
         builder.ellipsoid(
           [-0.13, -0.09, -0.255],
@@ -699,6 +790,35 @@ export function createPassenger(julius: boolean, position: Vec3): PassengerRig {
       [0, 1.78, 0],
     );
   }
+  const smile = mesh(
+    (builder) => {
+      const curve: Vec3[] = [];
+      for (let i = 0; i <= 8; i++) {
+        const t = i / 4 - 1;
+        curve.push([t * 0.125, t * t * 0.055, t * t * 0.014]);
+      }
+      chain(builder, curve, 0.015, colour(0x81483b), 5);
+    },
+    [0, -0.318, julius ? -0.535 : -0.42],
+  );
+  const lids = mesh(
+    (builder) => {
+      for (const side of [-1, 1]) {
+        const brow: Vec3[] = [];
+        for (let i = 0; i <= 6; i++) {
+          const t = i / 3 - 1;
+          brow.push([
+            side * 0.207 + t * 0.125,
+            0.019 * t * t,
+            -0.531 + 0.018 * t * t,
+          ]);
+        }
+        chain(builder, brow, 0.011, colour(0x372c25), 5);
+      }
+    },
+    [0, 0.11, 0],
+  );
+  head.children.push(smile, lids);
   torso.children.push(head, leftArm, rightArm);
   if (scarf) torso.children.push(scarf);
   return {
@@ -708,5 +828,7 @@ export function createPassenger(julius: boolean, position: Vec3): PassengerRig {
     leftArm,
     rightArm,
     scarf,
+    smile,
+    lids,
   };
 }

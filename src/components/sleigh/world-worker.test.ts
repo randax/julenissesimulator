@@ -19,11 +19,12 @@ test("the scenery worker transfers two successive unique sections without detach
   try {
     await once(worker, "message");
     let firstSample: number[] | undefined;
-    for (const tile of [1, 2]) {
+    for (const tile of [1, 2, 1]) {
       const response = once(worker, "message");
-      worker.postMessage(tile);
+      worker.postMessage({tile, seed: 712});
       const [section] = await response;
       assert.equal(section.tile, tile);
+      assert.equal(section.seed, 712);
       assert.ok(!section.failed);
       assert.ok(section.mesh instanceof Float32Array && section.mesh.length > 1000);
       assert.ok(section.farMesh instanceof Float32Array && section.farMesh.length > 1000);

@@ -262,3 +262,68 @@ test("both heads place their blue goggle lenses on the forward side of the face"
     assert.ok(lenses.some((vertex) => vertex[0] > 0.2));
   }
 });
+
+test("the helper lifts a wrapped gift on charge and cargo depletes without rebuilding assets", () => {
+  const rig = createSleighRig();
+  const full = rig.cargo.mesh!;
+  const heights = (mesh: Float32Array) => {
+    let highest = -Infinity;
+    for (let i = 1; i < mesh.length; i += STRIDE)
+      highest = Math.max(highest, mesh[i]);
+    return highest;
+  };
+  rig.update(0.1, 230, 0, true, false, undefined, { charge: 1, cargo: 1 });
+  assert.ok(rig.heldGift.mesh);
+  const arm = rig.passengers[1].rightArm;
+  assert.ok(arm.children.includes(rig.heldGift));
+  assert.ok(arm.rotation[0] > 1);
+  rig.update(0.2, 230, 0, true, false, undefined, { release: 1, cargo: 0.5 });
+  assert.equal(rig.heldGift.mesh, null);
+  assert.ok(arm.rotation[0] > 0 && arm.rotation[0] < 1);
+  const half = rig.cargo.mesh!;
+  rig.update(0.3, 230, 0, true, false, undefined, { cargo: 0 });
+  assert.ok(heights(full) > heights(half));
+  assert.ok(heights(half) > heights(rig.cargo.mesh!));
+  rig.update(0.4, 230, 0, true, false, undefined, { cargo: 0.5 });
+  assert.equal(rig.cargo.mesh, half);
+  rig.reset();
+  assert.equal(rig.cargo.mesh, full);
+  assert.equal(rig.heldGift.mesh, null);
+});
+
+test("moving traces stay joined between brass guides and three moving harnesses", () => {
+  const rig = createSleighRig();
+  function endpoint(node: ModelPart) {
+    const piece = node as ModelPart & { scale: Vec3 };
+    return point(
+      transform(piece.position, piece.rotation, piece.scale),
+      [0, 0, -1],
+    );
+  }
+  const compare = (a: Vec3, b: Vec3) =>
+    assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 0.00001);
+  for (const time of [0.1, 0.2, 0.3]) {
+    rig.update(time, 220, -0.38, true, false, undefined, { wind: 12 });
+    const [left, right, ...traces] = rig.reins.children;
+    assert.equal(traces.length, 30);
+    for (let k = 0; k < 6; k++) {
+      const start = k * 5;
+      compare(endpoint(k % 2 ? right : left), traces[start].position);
+      for (let i = 0; i < 4; i++)
+        compare(endpoint(traces[start + i]), traces[start + i + 1].position);
+      const deer = rig.root.children.filter((child) => child.position[2] < -10)[
+        Math.floor(k / 2)
+      ];
+      const body = deer.children[0];
+      const harness = point(transform(body.position, body.rotation), [
+        k % 2 ? 0.81 : -0.81,
+        2.7,
+        -0.4,
+      ]);
+      compare(
+        endpoint(traces[start + 4]),
+        point(transform(deer.position, deer.rotation), harness),
+      );
+    }
+  }
+});

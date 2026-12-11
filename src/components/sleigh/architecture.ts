@@ -238,6 +238,7 @@ export function createCottage(
   depth: number,
   height: number,
   seed: number,
+  style = seed,
 ): Float32Array {
   const mesh = new MeshBuilder();
   const wallHeight = height * 0.51,
@@ -246,6 +247,13 @@ export function createCottage(
     halfDepth = depth / 2;
   const eave = halfWidth + 1.45,
     roofDepth = halfDepth + 1.4;
+  const paints = [
+    [0x80553d, 0x76503a, 0x895d42, 0x704934],
+    [0xa13c31, 0x90352d, 0xac4937, 0x8b342c],
+    [0x476a69, 0x4c716f, 0x416564, 0x3d605f],
+    [0xb99052, 0xb78947, 0xb28143, 0xc29755],
+    [0x704040, 0x773d38, 0x683f3c, 0x82483f],
+  ][Math.abs(style) % 5];
   mesh.box([0, wallHeight / 2, 0], [width, wallHeight, depth], darkWood);
   const courses = Math.max(7, Math.round(wallHeight / 1.12));
   const spacing = wallHeight / courses,
@@ -253,7 +261,7 @@ export function createCottage(
   for (let course = 0; course < courses; course++) {
     const y = spacing * (course + 0.5);
     const tint = colour(
-      [0x80553d, 0x76503a, 0x895d42, 0x704934][(course + seed) % 4],
+      paints[(course + seed) % 4],
     );
     for (const side of [-1, 1]) {
       log(
@@ -305,7 +313,7 @@ export function createCottage(
       [-halfWidth, wallHeight, z],
       [halfWidth, wallHeight, z],
       [0, height, z],
-      colour(0x704b38),
+      colour(paints[2]),
     );
     for (let x = -halfWidth + 0.5; x < halfWidth; x += 0.7) {
       const top = wallHeight + rise * (1 - Math.abs(x) / halfWidth);
@@ -591,13 +599,43 @@ export function createCottage(
       [1.45, 0.06, 0.04],
       colour(0x484a46),
     );
-  mesh.ellipsoid(
-    [chimneyX, chimneyY + 3.35, chimneyZ],
-    [1.1, 0.35, 1.15],
-    snowLight,
-    10,
-    5,
-  );
+  mesh.box([chimneyX, chimneyY + 3.34, chimneyZ], [1.95, 0.12, 1.95], colour(0x211d20));
+  for (const side of [-1, 1]) {
+    mesh.box([chimneyX + side * 0.98, chimneyY + 3.5, chimneyZ], [0.32, 0.4, 2.26], snowLight);
+    mesh.box([chimneyX, chimneyY + 3.5, chimneyZ + side * 0.98], [1.64, 0.4, 0.32], snowLight);
+  }
+  // Evergreen garland, candle bulbs and separate tapered icicles along the eaves.
+  for (const side of [-1, 1]) {
+    const edge = side * (eave + 0.1);
+    let last: Vec3 | undefined;
+    for (let i = 0; i <= 12; i++) {
+      const z = roofDepth * (i / 6 - 1);
+      const y = wallHeight - 0.65 - Math.sin(i * Math.PI / 6) ** 2 * 0.88;
+      const p: Vec3 = [edge, y, z];
+      if (last) mesh.rod(last, p, 0.105, colour(0x294737), 4);
+      if ((i + style) % 2 === 0) {
+        mesh.ellipsoid(p, [0.17, 0.24, 0.17], (i + seed) % 3 ? glass : colour(0xffead1), 5, 3, 1.9);
+      } else {
+        const icicle = 0.65 + Math.sin(style + i * 3.2) ** 2 * 1.45;
+        mesh.rod([edge, wallHeight + 0.5, z], [edge, wallHeight + 0.5 - icicle, z], 0.17, colour(0xb8cedf), 5, 0.012);
+      }
+      last = p;
+    }
+  }
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6;
+    mesh.ellipsoid([Math.cos(a) * 0.72, doorHeight * 0.75 + Math.sin(a) * 0.72, doorZ + 0.4],
+      [0.27, 0.27, 0.17], i % 4 ? colour(0x244536) : redPaint, 4, 3);
+  }
+  if (style % 3 === 0) {
+    // A projecting porch with carved posts differentiates farmhouses.
+    for (const side of [-1, 1]) {
+      const x = side * doorWidth * 0.85;
+      mesh.rod([x, 0, doorZ + 2.8], [x, doorHeight + 1, doorZ + 2.8], 0.21, wood, 6);
+    }
+    mesh.box([0, doorHeight + 1, doorZ + 1.6], [doorWidth * 2, 0.38, 3.8], darkWood);
+    mesh.box([0, doorHeight + 1.4, doorZ + 1.6], [doorWidth * 2.1, 0.5, 4], snowLight);
+  }
   hangingLantern(mesh, doorWidth * 0.88, doorHeight * 0.86, doorZ + 1.0, 0.85);
   mesh.rod(
     [doorWidth * 0.88, doorHeight * 0.86 + 1.3, doorZ],
@@ -728,4 +766,114 @@ export function cottageGlowPoints(
   points.push([0, wallHeight + rise * 0.36, depth / 2 + 0.4]);
   points.push([doorWidth * 0.88, doorHeight * 0.86, depth / 2 + radius + 1.18]);
   return points;
+}
+
+export type LandmarkKind = "clock" | "mill" | "beacon" | "boathouse" | "church" | "market" | "spruce";
+
+/** Small local meshes for the skyline silhouettes, each facing the incoming sleigh. */
+export function addLandmark(mesh: MeshBuilder, kind: LandmarkKind, x: number, y: number, z: number, glows: number[]) {
+  const fir = colour(0x174837), cream = colour(0xe6d4ae), slate = colour(0x324858);
+  const bulb = (dx: number, dy: number, dz: number, radius = 0.4) => {
+    mesh.ellipsoid([x + dx, y + dy, z + dz], [radius, radius, radius], glass, 6, 4, 2.2);
+    glows.push(x + dx, y + dy, z + dz, 1.6);
+  };
+  if (kind === "spruce") {
+    mesh.rod([x, y, z], [x, y + 29, z], 0.85, wood, 8, 0.15);
+    for (let tier = 0; tier < 6; tier++) {
+      const r = 9 - tier * 1.16, h = 6.6 + tier * 3.8;
+      mesh.cone([x, y + h, z], r, 10, fir, 13, 0.4);
+      mesh.cone([x, y + h + 1, z], r * 0.94, 9.8, snow, 13, 0.26);
+      for (let i = 0; i < 13; i++) {
+        const a = i * Math.PI * 2 / 13;
+        bulb(Math.sin(a) * r * 0.99, h - 4.4, Math.cos(a) * r * 0.99, 0.24);
+      }
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4;
+      mesh.rod([x, y + 31, z], [x + Math.sin(a) * 2.1, y + 31 + Math.cos(a) * 2.1, z], 0.24, gold, 5, 0.02);
+    }
+    bulb(0, 31, 0, 0.8);
+    return;
+  }
+  if (kind === "market") {
+    for (let i = -1; i <= 1; i++) {
+      const dx = i * 9.5;
+      mesh.box([x + dx, y + 1.3, z], [8, 3, 5], wood);
+      for (const side of [-1, 1])
+        mesh.rod([x + dx + side * 3.5, y, z + 2], [x + dx + side * 3.5, y + 6, z + 2], 0.18, darkWood);
+      for (let j = -4; j <= 4; j++)
+        mesh.box([x + dx + j, y + 5.9, z], [1, 0.7, 7.5], j % 2 ? cream : i ? redPaint : fir);
+      mesh.box([x + dx, y + 6.45, z], [9, 0.4, 7], snow);
+      for (let j = -2; j <= 2; j++) {
+        bulb(dx + j * 1.7, 5.3, 3.7, 0.17);
+        mesh.box([x + dx + j * 1.25, y + 3.15, z + 1], [0.93, 0.82, 1], j % 2 ? redPaint : gold);
+      }
+    }
+    return;
+  }
+
+  if (kind === "beacon") {
+    for (let i = 0; i < 3; i++)
+      mesh.cone([x, y + 4 + 8 * i, z], 5 - i, 8, i === 1 ? redPaint : cream, 10, 4 - i);
+    mesh.cone([x, y + 24, z], 4.5, 1, slate, 10, 4.5);
+    mesh.cone([x, y + 26, z], 2.9, 3.4, glass, 10, 2.9, 1.5);
+    mesh.cone([x, y + 29, z], 4.4, 3.5, redPaint, 10, 0.25);
+    bulb(0, 26.5, 3, 0.55);
+    return;
+  }
+
+  if (kind === "mill" || kind === "boathouse") {
+    const paint = kind === "mill" ? wood : redPaint;
+    mesh.box([x, y + 5, z], [17, 11, 14], paint);
+    for (const side of [-1, 1]) {
+      mesh.quad([x, y + 18, z - 8], [x, y + 18, z + 8],
+        [x + side * 10, y + 10.5, z + 8], [x + side * 10, y + 10.5, z - 8], snow);
+      mesh.triangle([x - 8.5, y + 10.5, z + side * 7], [x + 8.5, y + 10.5, z + side * 7], [x, y + 18, z + side * 7], paint);
+      mesh.box([x + side * 5, y + 6, z + 7.1], [2.5, 3.4, 0.23], glass, 1.35);
+      bulb(side * 5, 6, 7.3);
+    }
+    if (kind === "mill") {
+      const hub: Vec3 = [x, y + 12, z + 8.5];
+      for (let i = 0; i < 4; i++) {
+        const a = Math.PI * 0.2 + i * Math.PI / 2;
+        const tip = (r: number, side: number): Vec3 => [x + Math.sin(a) * r + Math.cos(a) * side,
+          y + 12 + Math.cos(a) * r - Math.sin(a) * side, z + 8.5];
+        mesh.rod(hub, tip(12, 0), 0.24, darkWood, 6);
+        mesh.quad(tip(3, 0), tip(12, 0), tip(12, 2.7), tip(3, 1.5), cream);
+        for (let k = 4; k < 13; k += 2) mesh.rod(tip(k, 0), tip(k, 1 + k * 0.14), 0.09, wood, 4);
+      }
+    } else {
+      for (let i = 0; i < 9; i++)
+        mesh.box([x, y + 0.8, z + 7 + i], [5, 0.45, 0.9], wood);
+      for (const dx of [-2, 2]) mesh.rod([x + dx, y - 2, z + 15], [x + dx, y + 2, z + 15], 0.4, darkWood);
+    }
+    return;
+  }
+
+  const church = kind === "church";
+  const paint = church ? cream : redPaint;
+  if (church) {
+    mesh.box([x, y + 8, z - 3], [21, 17, 22], paint);
+    for (const side of [-1, 1]) {
+      mesh.quad([x, y + 29, z - 16], [x, y + 29, z + 10],
+        [x + side * 12, y + 16, z + 10], [x + side * 12, y + 16, z - 16], snow);
+      mesh.triangle([x - 10.5, y + 16, z + 8], [x + 10.5, y + 16, z + 8], [x, y + 29, z + 8], paint);
+      for (let i = -2; i <= 1; i++) {
+        mesh.box([x + side * 10.6, y + 9, z + i * 4.8], [0.35, 7, 2.5], glass, 1.5);
+        bulb(side * 10.8, 10, i * 4.8);
+      }
+    }
+  }
+  const dz = church ? 9 : 0;
+  const h = church ? 35 : 27;
+  mesh.box([x, y + h / 2, z + dz], [10, h, 10], paint);
+  for (const dx of [-4.9, 4.9])
+    mesh.rod([x + dx, y, z + dz + 5], [x + dx, y + h, z + dz + 5], 0.35, wood);
+  mesh.cone([x, y + h + 7, z + dz], 9, 16, slate, 8, 0.7);
+  mesh.cone([x, y + h + 9, z + dz], 8, 15, snow, 8, 0.25);
+  const center: Vec3 = [x, y + h - 6, z + dz + 5.15];
+  mesh.ellipsoid(center, [3.7, 3.7, 0.24], gold, 16, 6, 1.15);
+  for (const [dx, dy] of [[0, 2.9], [2.2, -0.9]])
+    mesh.rod([x, center[1], center[2] + 0.3], [x + dx, center[1] + dy, center[2] + 0.3], 0.19, darkWood, 5);
+  bulb(0, h + 17, dz, 0.8);
 }
