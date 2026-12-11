@@ -19,6 +19,8 @@ export interface FlightForcing {
   free?: boolean;
   /** Vertical acceleration from the current gust, in m/s². */
   updraft?: number;
+  /** Fraction of lift spoiled to descend steeply on an assisted high approach. */
+  spoilers?: number;
 }
 export interface FlightWind { x: number; z: number }
 
@@ -55,6 +57,7 @@ export function stepFlightBody(
   const duration = clamp(finite(seconds), 0, 0.1);
   const steer = clamp(finite(controls.steer), -1, 1);
   const climb = clamp(finite(controls.climb), -1, 1);
+  const spoilers = clamp(finite(controls.spoilers ?? 0), 0, 1);
   const targetSpeed = clamp(finite(controls.targetSpeed, 230 / 3.6), 0, 110);
   const air = [clamp(finite(wind.x), -30, 30), 0, clamp(finite(wind.z), -30, 30)];
   const steps = Math.max(1, Math.ceil(duration / STEP - 1e-9));
@@ -63,10 +66,10 @@ export function stepFlightBody(
     const relative: Vec3 = [body.velocity[0] - air[0], body.velocity[1], body.velocity[2] - air[2]];
     const airspeed = Math.hypot(relative[0], relative[2]);
     const authority = clamp(airspeed / 45, 0.35, 1.4);
-    body.bank = response(body.bank, -steer * 0.58, 3.2 * authority, dt);
+    body.bank = response(body.bank, -steer * 0.58, 4.1 * authority, dt);
     body.pitch = response(body.pitch, climb * 0.32, 3.4 * authority, dt);
     const turn = -FLIGHT_GRAVITY * Math.tan(body.bank) / Math.max(airspeed, 22) * 1.85;
-    body.yawRate = response(body.yawRate, turn, 3.4, dt);
+    body.yawRate = response(body.yawRate, turn, 4.35, dt);
     const oldYaw = body.yaw;
     const nextYaw = oldYaw + body.yawRate * dt;
     body.yaw = controls.free ? nextYaw : clamp(nextYaw, -MAX_YAW, MAX_YAW);
@@ -83,10 +86,10 @@ export function stepFlightBody(
     // Lift is trimmed against gravity at normal operating speeds. Below trim,
     // lift fades; pitch and airspeed determine the available climb force.
     const trimLift = FLIGHT_GRAVITY * clamp((airspeed / 24) ** 2, 0, 1);
-    const lift = clamp(trimLift + body.pitch * airspeed * 0.75 + thrust * Math.sin(body.pitch) * 0.25, 0, 36);
+    const lift = clamp(trimLift * Math.cos(body.bank) + body.pitch * airspeed * 0.75 + thrust * Math.sin(body.pitch) * 0.25, 0, 36);
     const acceleration: Vec3 = [
       forward[0] * thrust * Math.cos(body.pitch) + right[0] * turning - (drag * airspeed + inducedDrag) * relative[0],
-      lift - FLIGHT_GRAVITY + clamp(finite(controls.updraft ?? 0), -5, 5) - body.velocity[1] * (1 + Math.abs(body.velocity[1]) * 0.012),
+      lift - FLIGHT_GRAVITY - spoilers * 5 + clamp(finite(controls.updraft ?? 0), -5, 5) - body.velocity[1] * (1 + Math.abs(body.velocity[1]) * 0.012),
       forward[2] * thrust * Math.cos(body.pitch) + right[2] * turning - (drag * airspeed + inducedDrag) * relative[2],
     ];
     for (let axis = 0; axis < 3; axis++) {

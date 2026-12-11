@@ -41,7 +41,7 @@ The component fills its container width and defaults to 100svh. Set a height on 
 
 `onComplete` fires once after the last airborne gift settles for each completed attempt, including a crash, timeout or manually ended free flight. A checkpoint retry starts another attempt. Returning directly to the workshop abandons the run. The six original result fields remain available. `arrived` requires a landing on time. `success` also requires the requested number of homes. `points` includes bonuses. `totalHouses` covers the finite route or the current streaming window in open modes. See `mission.ts` for the full typed report.
 
-Preferences and top-five results are stored locally under `julius.v2.*`. No scores are uploaded. A shared leaderboard or calendar unlock must be connected to the host's own persistence and identity system. Validate scores on the server if used for consequential rewards.
+Preferences and top-five results are stored locally under `julius.v2.*`. The standalone game's optional shared rankings use GET and POST at /api/sleigh-scores. The component alone falls back to local records if the host does not supply this endpoint. The separate Sites worker and D1 migration are outside the component export. Local pilot names, achievements and finishes remain in browser storage. Validate scores on the server if used for consequential rewards.
 
 ## Verification
 

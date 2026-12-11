@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
+import { localScores } from "../server/local.mjs";
+const leaderboard = localScores(".slede-local.sqlite");
 const root = resolve("out");
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -14,6 +16,28 @@ const types = {
 };
 const server = createServer(async (req, res) => {
   try {
+    const url = new URL(req.url, "http://" + req.headers.host);
+    if (url.pathname === "/api/sleigh-scores") {
+      let body = "";
+      for await (const part of req) {
+        body += part;
+        if (body.length > 1024) {
+          res.writeHead(413);
+          res.end();
+          return;
+        }
+      }
+      const response = await leaderboard(
+        new Request(url, {
+          method: req.method,
+          headers: req.headers,
+          body: body || undefined,
+        }),
+      );
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(await response.text());
+      return;
+    }
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.writeHead(405);
       res.end();

@@ -120,3 +120,12 @@ test("updraft forces affect lift while analog steering allows fine corrections",
   assert.ok(fine.body.yaw > 0 && fine.body.yaw < full.body.yaw * 0.3);
   assert.ok(fine.position[1] > 1);
 });
+
+test("banking trades vertical lift for lateral acceleration and pitching up compensates", () => {
+  const level = simulate(initial(), cruise, 2);
+  const banked = simulate(initial(), {...cruise,steer:1}, 2);
+  const compensated = simulate(initial(), {...cruise,steer:1,climb:.2}, 2);
+  assert.ok(banked.position[0] > 6);
+  assert.ok(banked.position[1] < level.position[1] - .5);
+  assert.ok(compensated.position[1] > level.position[1]);
+});

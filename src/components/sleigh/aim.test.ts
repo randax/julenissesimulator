@@ -180,3 +180,18 @@ test("a backwards free-flight throw inherits the lateral and vertical components
   assert.equal(smoothAim(createAim(), local, 0.01).kind, "magic");
   assert.equal(dragAim(local, 0, 0).kind, "magic");
 });
+
+test("fine aiming is responsive and a moving carriage rotates the throwing hand with its body", () => {
+  const from = createAim();
+  const to = {...from, yaw: from.yaw + .05};
+  let current = from;
+  for (let i=0; i<6; i++) current = smoothAim(current, to, 1/60);
+  assert.ok(to.yaw - current.yaw < .006);
+  const level = {...startFlight(createFlight()), yaw: 0};
+  const bank = makeThrowSource({...level, heading: -0.5}, level, 1/60);
+  const climb = makeThrowSource({...level, pitch: 0.25}, level, 1/60);
+  const flat = makeThrowSource(level, level, 1/60);
+  assert.ok(bank.position[1] < flat.position[1]);
+  assert.ok(bank.position[0] > flat.position[0]);
+  assert.ok(climb.position[1] > flat.position[1]);
+});

@@ -1,9 +1,14 @@
+import { LAUNCH_APPROACH } from "./route.ts";
+import { valleyCenter } from "./terrain.ts";
+
 /** One accelerated day lasts three minutes of active flight. */
 export const DAY_CYCLE_SECONDS = 180;
 export type TimeMode = "auto" | "day" | "night";
 export type WeatherMode = "auto" | "clear" | "snow" | "storm";
 
 export interface EnvironmentOptions {
+  /** Physical lateral coordinate, in metres. Omit for a valley-wide forecast. */
+  x?: number;
   deadline?: number;
   progress?: number;
   elevation?: number;
@@ -46,8 +51,8 @@ const presets = {
 } as const;
 
 /**
- * Derived exclusively from simulation time: pausing freezes every value and
- * replaying from elapsed=0 recreates the same afternoon and weather sequence.
+ * A deterministic moving weather field sampled at the sleigh. The same time and
+ * position always produce the same wind, including during pause and replay.
  */
 export function getEnvironment(
   elapsedSeconds: number,
@@ -57,12 +62,13 @@ export function getEnvironment(
     ? Math.max(0, elapsedSeconds)
     : 0;
   const mode = options?.timeMode;
+  const deadline = Number.isFinite(options.deadline) && (options.deadline ?? 0) > 0 ? options.deadline : undefined;
   const phase =
     mode === "day"
       ? 0.25
       : mode === "night"
         ? 0.75
-        : options.deadline ? .32+.43*Math.min(1,time/options.deadline)
+        : deadline ? .32+.43*Math.min(1,time/deadline)
         : (0.32 + (time % DAY_CYCLE_SECONDS) / DAY_CYCLE_SECONDS) % 1;
   const angle = phase * TAU;
   const sunHeight = Math.sin(angle);
@@ -71,28 +77,37 @@ export function getEnvironment(
 
   // A clear opening grows into snow showers, then clears during the first night.
   const front = smooth(0.35, 0.92, (wave(time, TAU / 110, -0.6) + 1) / 2);
-  const banks = options.progress===undefined ? 0 : smooth(.45,.95,Math.sin(options.progress/540-1.2));
-  const aboveClouds = smooth(120,210,options.elevation??0);
-  const storm = Math.max(front,banks*.85)*(1-aboveClouds*.8);
+  const progress = Number.isFinite(options.progress) ? options.progress : undefined;
+  const elevation = Number.isFinite(options.elevation) ? options.elevation! : 0;
+  const banks = progress === undefined ? 0 : smooth(.45, .95, Math.sin(progress / 540 - 1.2));
+  // A broad snow band meanders from one side of the valley to the other.
+  // Its core moves slowly across the river, leaving a navigable lee shore.
+  const local = progress !== undefined && Number.isFinite(options.x);
+  const offset = local ? options.x! - valleyCenter(LAUNCH_APPROACH - progress) : 0;
+  const centre = Math.sin((progress ?? 0) / 475 - time * .028 + .74) * 73;
+  const exposure = local ? 1 - .67 * smooth(28, 184, Math.abs(offset - centre)) : 1;
+  const deck = 150 + 18 * Math.sin((progress ?? 0) / 860 + time * .013);
+  const aboveClouds = smooth(deck - 42, deck + 52, elevation);
+  const shelter = exposure * (1 - aboveClouds * .87);
   const weatherMode = options?.weatherMode;
-  const preset =
-    weatherMode === "clear" || weatherMode === "snow" || weatherMode === "storm"
-      ? presets[weatherMode]
-      : null;
-  const cloudCover = preset?.cloudCover ?? 0.12 + storm * 0.78;
-  const snowfall = preset?.snowfall ?? storm;
-  const baseWind = preset?.wind ?? 2 + storm * 12;
-  const gustStrength = preset ? preset.snowfall : storm;
-  const windX = clamp(
-    baseWind +
-      (wave(time, 0.65) + 1) * 0.3 +
-      wave(time, 1.3, 0.4) * gustStrength * 2,
-    2,
-    16,
+  const preset = weatherMode === "clear" || weatherMode === "snow" || weatherMode === "storm"
+    ? presets[weatherMode] : null;
+  const intensity = (preset?.snowfall ?? Math.max(front, banks * .85)) * shelter;
+  const cloudCover = .12 + ((preset?.cloudCover ?? .12 + Math.max(front, banks * .85) * .78) - .12) * shelter;
+  const snowfall = intensity;
+  const baseWind = preset ? 2 + (preset.wind - 2) * shelter : 2 + intensity * 12;
+  // Local wind direction shifts smoothly across adjacent valleys. Small gusts
+  // are advected across the course, so the wind changes during long throws.
+  const gustTime = time + (local ? offset * .012 + progress / 420 : 0);
+  const magnitude = clamp(
+    baseWind + (wave(gustTime, .65) + 1) * .3 + wave(gustTime, 1.3, .4) * intensity * 2,
+    2, 16,
   );
-  const windZ =
-    -1.2 - gustStrength * 0.6 + wave(time, 0.23, 1.1) * (0.5 + gustStrength);
-  const fogDensity = preset?.fogDensity ?? 0.00028 + storm * 0.00062;
+  const crosswind = local ? Math.cos(progress / 1980 + time * .009) : 1;
+  const windX = magnitude * crosswind;
+  const windZ = -1.2 - intensity * .6 + wave(gustTime, .23, 1.1) * (.5 + intensity)
+    + (local ? Math.sin(progress / 1980 + time * .009) * magnitude * .32 : 0);
+  const fogDensity = preset ? .00028 + (preset.fogDensity - .00028) * shelter : .00028 + intensity * .00062;
   const cloudVisibility = 1 - smooth(0.18, 0.95, cloudCover) * 0.92;
   const aurora =
     smooth(0.55, 0.95, night) *

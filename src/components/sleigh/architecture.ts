@@ -135,6 +135,7 @@ function windowPane(
   height: number,
   side = false,
   outward = 1,
+  room = 0,
 ) {
   const point = (u: number, v: number, depth: number): Vec3 =>
     side
@@ -152,7 +153,35 @@ function windowPane(
   ) =>
     mesh.box(point(u, v, depth), side ? [d, h, w] : [w, h, d], tint, emission);
   box(0, 0, 0, width + 0.8, height + 0.85, 0.25, darkWood);
-  box(0, 0, 0.18, width, height, 0.16, glass, 1.3);
+  // Layer the backlit room behind the timber glazing and gathered curtains.
+  const roomLight = [glass, colour(0xffca86), colour(0xffaf5d), colour(0xffdc9d)][room % 4];
+  box(0, 0, 0.18, width, height, 0.16, roomLight, 1.12);
+  const curtain = [colour(0x8e382e), colour(0x945937), colour(0x526662)][room % 3];
+  for (const sign of [-1,1]) {
+    const edge = sign * width * .49;
+    const corner = sign * width * .24;
+    const knot = point(sign * width * .42, -height * .15, .32);
+    mesh.triangle(point(edge, height*.49,.33), point(corner,height*.49,.33),knot,curtain,.34);
+    mesh.triangle(point(edge, height*.49,.33),knot,point(edge,-height*.49,.33),curtain,.34);
+    mesh.triangle(point(edge,-height*.49,.33),knot,point(sign*width*.32,-height*.49,.33),curtain,.34);
+  }
+  if (room % 2) {
+    const cone = (v: number, radius: number) => mesh.triangle(
+      point(-radius, v, .29), point(radius, v, .29), point(0,v+height*.37,.29),
+      colour(0x55533c),.38);
+    cone(-height*.45,width*.28);
+    cone(-height*.25,width*.21);
+    cone(-height*.08,width*.15);
+    box(0,height*.30,.31,.16,.21,.054,colour(0xffdf83),2.7);
+  } else {
+    for (const i of [-1,0,1]) {
+      const h=height*(i===0?.26:.18);
+      const u=i*width*.175;
+      box(u,-height*.49+h/2,.31,.11,h,.045,colour(0x9a673f));
+      mesh.triangle(point(u-.115,-height*.49+h,.34),point(u+.115,-height*.49+h,.34),
+        point(u,-height*.49+h+.31,.34),colour(0xfff1b3),2.95);
+    }
+  }
   for (const x of [-width / 2 - 0.12, width / 2 + 0.12])
     box(x, 0, 0.31, 0.25, height + 0.75, 0.25, carving);
   for (const y of [-height / 2 - 0.15, height / 2 + 0.15])
@@ -258,7 +287,39 @@ export function createCottage(
   const courses = Math.max(7, Math.round(wallHeight / 1.12));
   const spacing = wallHeight / courses,
     radius = spacing * 0.52;
-  for (let course = 0; course < courses; course++) {
+  const facade = Math.abs(style) % 4;
+  if (facade === 1 || facade === 3) {
+    // Painted board-and-batten farmhouses and timber-framed mountain inns.
+    for (const end of [-1, 1]) {
+      for (const sideWall of [false, true]) {
+        const length = sideWall ? depth : width;
+        const divisions = Math.ceil(length / (facade === 1 ? 1.12 : 2.3));
+        const plank = length / divisions;
+        for (let i=0; i<divisions; i++) {
+          const along = -length/2+(i+.5)*plank;
+          const u = end*((sideWall ? halfWidth : halfDepth) + radius * .35);
+          const tint = colour(paints[(i+seed)%4]);
+          mesh.box(sideWall ? [u, wallHeight/2, along] : [along,wallHeight/2,u],
+            sideWall ? [radius*.8,wallHeight,plank-.035] : [plank-.035,wallHeight,radius*.8],tint);
+          if (facade===3 && i%3!==0) continue;
+          const lip=u+end*radius*.41;
+          mesh.box(sideWall ? [lip,wallHeight/2,along-plank/2] : [along-plank/2,wallHeight/2,lip],
+            sideWall ? [.14,wallHeight,facade===1?.09:.24] : [facade===1?.09:.24,wallHeight,.14],
+            facade===1 ? colour(paints[(i+1)%4]) : darkWood);
+        }
+      }
+      for (const side of [-1,1]) {
+        mesh.box([side*halfWidth,wallHeight/2,end*halfDepth],[1,wallHeight,1],facade===1?colour(0xd6c7aa):darkWood);
+        if(facade===3){
+          const face=end*(halfDepth+radius*.88);
+          mesh.rod([side*halfWidth,wallHeight-.3,face],[side*width*.33,wallHeight*.76,face],.24,darkWood,5);
+          mesh.rod([side*halfWidth,.4,face],[side*width*.28,wallHeight*.38,face],.24,darkWood,5);
+        }
+      }
+      for(const height of [.9,wallHeight*.83,wallHeight-.45])
+        mesh.box([0,height,end*(halfDepth+radius*.66)],[width+.9,.32,.37],facade===1?colour(0xd6c7aa):darkWood);
+    }
+  } else for (let course = 0; course < courses; course++) {
     const y = spacing * (course + 0.5);
     const tint = colour(
       paints[(course + seed) % 4],
@@ -511,6 +572,7 @@ export function createCottage(
         wallHeight * 0.31,
         false,
         end,
+        style + (side+1)/2 + (end+1),
       );
   for (const side of [-1, 1])
     windowPane(
@@ -520,6 +582,7 @@ export function createCottage(
       wallHeight * 0.3,
       true,
       side,
+      style + (side+1)/2,
     );
   windowPane(
     mesh,
@@ -626,6 +689,20 @@ export function createCottage(
     const a = i * Math.PI / 6;
     mesh.ellipsoid([Math.cos(a) * 0.72, doorHeight * 0.75 + Math.sin(a) * 0.72, doorZ + 0.4],
       [0.27, 0.27, 0.17], i % 4 ? colour(0x244536) : redPaint, 4, 3);
+  }
+  if (facade===2) {
+    // A sheltered upper gallery with a timber rail and a cap of fresh snow.
+    const balconyY=wallHeight+.1, front=halfDepth+1.25;
+    mesh.box([0,balconyY,front-.45],[width*.84,.45,1.72],wood);
+    mesh.box([0,balconyY+.28,front-.45],[width*.85,.18,1.74],snow);
+    for(let i=-6;i<=6;i++){
+      const x=i*width*.065;
+      mesh.box([x,balconyY+1.09,front+.38],[.16,1.85,.16],carving);
+    }
+    mesh.box([0,balconyY+2.01,front+.38],[width*.83,.26,.32],redPaint);
+    mesh.box([0,balconyY+2.21,front+.38],[width*.84,.17,.4],snowLight);
+    for(const side of [-1,1])mesh.rod([side*width*.38,wallHeight-2,halfDepth+.6],
+      [side*width*.38,balconyY,front+.31],.19,wood,6);
   }
   if (style % 3 === 0) {
     // A projecting porch with carved posts differentiates farmhouses.

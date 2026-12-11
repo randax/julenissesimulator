@@ -1,5 +1,6 @@
 import {
   MeshBuilder,
+  STRIDE,
   colour,
   cross,
   normalize,
@@ -81,7 +82,7 @@ function hullNormal(side: number, z: number, u: number): Vec3 {
   const n = normalize(cross(up, along));
   return side > 0 ? n : (n.map((value) => -value) as Vec3);
 }
-function curvedHull(mesh: MeshBuilder) {
+function curvedHull(mesh: MeshBuilder, paint: Colour[]) {
   mesh.box([0, 1.15, 0], [3.75, 0.36, 6.7], darkWood);
   // Each timber strake follows the boat-like cross section and the rising prow.
   const rows = 6,
@@ -120,14 +121,14 @@ function curvedHull(mesh: MeshBuilder) {
             points[1],
             points[2],
             [normals[0], normals[1], normals[2]],
-            inset ? timber : plankTones[row],
+            inset ? timber : paint[row],
           );
           mesh.surface(
             points[0],
             points[2],
             points[3],
             [normals[0], normals[2], normals[3]],
-            inset ? timber : plankTones[row],
+            inset ? timber : paint[row],
           );
         }
       }
@@ -186,7 +187,7 @@ function rearPoint(x: number, u: number): Vec3 {
   const top = 2.62 + 0.18 * Math.pow(x / 2.48, 2);
   return [x, 1.07 + u * (top - 1.07), 3.36 + 0.24 * (1 - Math.pow(x / 2.5, 2))];
 }
-function rearBoard(mesh: MeshBuilder) {
+function rearBoard(mesh: MeshBuilder, paint: Colour[]) {
   const columns = 24,
     rows = 6;
   for (let row = 0; row < rows; row++)
@@ -205,14 +206,14 @@ function rearBoard(mesh: MeshBuilder) {
         b,
         c,
         [normal(x), normal(xn), normal(xn)],
-        plankTones[(row + 1) % plankTones.length],
+        paint[(row + 1) % paint.length],
       );
       mesh.surface(
         a,
         c,
         d,
         [normal(x), normal(xn), normal(x)],
-        plankTones[(row + 1) % plankTones.length],
+        paint[(row + 1) % paint.length],
       );
       mesh.quad(
         [a[0], a[1], a[2] - 0.16],
@@ -523,10 +524,113 @@ function lantern(mesh: MeshBuilder, x: number) {
 }
 
 /** A single detailed carriage mesh; passenger rigs are attached by the animation owner. */
-export function createCarriage(): ModelPart {
+export type Livery = "classic" | "midnight" | "aurora";
+const lacquers = {
+  classic: plankTones,
+  midnight: [0x142e4b, 0x213a5f, 0x1a344e, 0x265277, 0x1d3b66, 0x345372].map(
+    colour,
+  ),
+  aurora: [0x17584c, 0x15685b, 0x214c4f, 0x247a6c, 0x125646, 0x1e6457].map(
+    colour,
+  ),
+};
+
+/** Recessed enamel panels, punched silver stars and polished chased moulding. */
+function coachwork(mesh: MeshBuilder, livery: Livery) {
+  const midnight = livery === "midnight";
+  const accent = colour(midnight ? 0xcfe5fa : 0x7bf4bb);
+  const trim = midnight ? colour(0xa9c2d8) : polished;
+  const sidePoint = (side: number, z: number, u: number): Vec3 => {
+    const p = hullPoint(side, z, u);
+    p[0] += side * 0.055;
+    return p;
+  };
+  for (const side of [-1, 1]) {
+    for (const row of [0.1, 0.84]) {
+      const edge = Array.from({ length: 33 }, (_, i) =>
+        sidePoint(side, -3.32 + 0.2075 * i, row),
+      );
+      chain(mesh, edge, 0.023, trim, 5);
+    }
+    // Hand-painted fluting catches light along the curved gunwale.
+    for (let i = 0; i < 13; i++) {
+      const z = -3.05 + 0.505 * i;
+      const p = sidePoint(side, z, 0.885);
+      mesh.ellipsoid(p, [0.036, 0.049, 0.048], trim, 6, 4, -1);
+      for (const offset of [-0.08, 0.08]) {
+        const top = sidePoint(side, z + offset, 0.795);
+        mesh.rod(p, top, 0.017, trim, 4, 0.004);
+      }
+    }
+    if (livery === "classic") continue;
+    const positions: Vec3[] = [];
+    for (let i = 0; i <= 60; i++) {
+      const t = i / 60,
+        z = -3.2 + 6.4 * t;
+      const u = midnight
+        ? 0.49 + 0.18 * Math.sin(t * 14) * Math.cos(t * 3.5)
+        : 0.45 + 0.17 * Math.sin(t * 10 + side);
+      const p = sidePoint(side, z, u);
+      positions.push(p);
+      if (midnight && i % 6 === 0) {
+        mesh.ellipsoid(p, [0.052, 0.082, 0.082], accent, 8, 5, 1.8);
+        mesh.rod(
+          [p[0], p[1] - 0.14, z],
+          [p[0], p[1] + 0.14, z],
+          0.012,
+          trim,
+          4,
+        );
+      } else if (!midnight) {
+        const q = sidePoint(side, z, u + 0.085 + 0.11 * Math.sin(8 * t) ** 2);
+        mesh.rod(p, q, 0.015, accent, 4, 0.003);
+      }
+    }
+    chain(mesh, positions, 0.024, trim, 5);
+    for (let i = 0; i <= 7; i++) {
+      const x = side * (0.55 + 0.175 * i);
+      const p = rearPoint(
+        x,
+        midnight
+          ? 0.78 + 0.08 * Math.sin(i * 1.2)
+          : 0.135 + 0.075 * Math.cos(i * 0.8),
+      );
+      p[2] += 0.055;
+      mesh.ellipsoid(p, [0.037, 0.042, 0.027], accent, 8, 5, 1.55);
+      if (!midnight)
+        mesh.rod(
+          p,
+          [x + side * 0.07, p[1] + 0.13, p[2] - 0.01],
+          0.025,
+          trim,
+          5,
+          0.005,
+        );
+    }
+  }
+  if (livery === "classic") return;
+  // A faceted cabochon set into the backplate replaces the plain brass centre.
+  for (let i = 0; i < 12; i++) {
+    const rim = (j: number): Vec3 => [
+      0.142 * Math.cos((j * TAU) / 12),
+      1.92 + 0.142 * Math.sin((j * TAU) / 12),
+      3.755,
+    ];
+    mesh.triangle(
+      rim(i),
+      rim(i + 1),
+      [0, 1.92, 3.855],
+      i % 2 ? accent : trim,
+      midnight ? 0.9 : 1.3,
+    );
+  }
+}
+
+export function createCarriage(livery: Livery = "classic"): ModelPart {
   const mesh = new MeshBuilder();
-  curvedHull(mesh);
-  rearBoard(mesh);
+  curvedHull(mesh, lacquers[livery]);
+  rearBoard(mesh, lacquers[livery]);
+  coachwork(mesh, livery);
   runners(mesh);
   upholstery(mesh);
   // Faceted glass tail lamps, brass gallery and paired rosemaling leaves.
@@ -631,7 +735,28 @@ export function createCarriage(): ModelPart {
   mesh.ellipsoid([0.18, 3.1, -2.82], [0.12, 0.1, 0.12], honeyWood, 12, 6);
   mesh.ellipsoid([-0.18, 2.69, -2.88], [0.18, 0.045, 0.18], darkWood, 14, 6);
   for (const side of [-1, 1]) lantern(mesh, side * 2.15);
-  return part(mesh.build());
+  const body = mesh.build();
+  // Keep a single GPU batch. Mark each metal finish for the material shader.
+  const metals = new Map(
+    [brass, polished, steel].map((rgb, i) => [
+      Math.round(rgb[0] * 255) * 65536 +
+        Math.round(rgb[1] * 255) * 256 +
+        Math.round(rgb[2] * 255),
+      i,
+    ]),
+  );
+  const silver = [colour(0x98b4d1), colour(0xdceaf5), colour(0x66788f)];
+  for (let i = 6; i < body.length; i += STRIDE) {
+    const index = metals.get(
+      Math.round(body[i] * 255) * 65536 +
+        Math.round(body[i + 1] * 255) * 256 +
+        Math.round(body[i + 2] * 255),
+    );
+    if (index === undefined) continue;
+    if (livery === "midnight") body.set(silver[index], i);
+    body[i + 3] = -1;
+  }
+  return part(body);
 }
 
 /** Five reusable stages keep cargo changes out of the per-frame geometry path. */

@@ -14,6 +14,31 @@ const NOISE = `
  float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
  float fbm(vec2 p){return noise(p)*.57+noise(p*2.03+13.7)*.28+noise(p*4.11-8.4)*.15;}
 `;
+// Integrate a finite cloud layer along each camera ray in world space.
+const CLOUDS = `
+ vec2 cloudLayer(vec3 eye,vec3 ray,float limit,float cover,float clock,float quality){
+  if(quality<1.5||cover<.16)return vec2(0.0);
+  float vy=abs(ray.y)<.001?.001:ray.y;
+  float a=(110.0-eye.y)/vy,b=(193.0-eye.y)/vy;
+  float start=max(0.0,min(a,b)),end=min(min(1800.0,limit),max(a,b));
+  if(end<=start)return vec2(0.0);
+  float steps=quality>2.5?9.0:5.0;
+  float stepSize=(end-start)/steps;
+  float transmission=1.0,energy=0.0;
+  for(int i=0;i<9;i++){
+   if(float(i)>=steps||transmission<.025)break;
+   vec3 pos=eye+ray*(start+(float(i)+.5)*stepSize);
+   float altitude=(pos.y-110.0)/83.0;
+   vec2 flow=pos.xz*.005+vec2(clock*-.014,clock*.002);
+   float field=noise(flow+altitude*.7)*.62+noise(flow*2.47-altitude*.94)*.28+noise(flow*6.71+altitude*2.5)*.10;
+   float density=smoothstep(.57-.34*cover,.78-.29*cover,field)*smoothstep(.0,.19,altitude)*(1.0-smoothstep(.73,1.0,altitude));
+   float opacity=1.0-exp(-density*min(stepSize,155.0)*.018*cover);
+   energy+=transmission*opacity*(.58+.48*altitude+.18*(1.0-density));
+   transmission*=1.0-opacity;
+  }
+  return vec2(1.0-transmission,energy);
+ }
+`;
 export const VERTEX = `
  attribute vec3 aPosition;attribute vec3 aNormal;attribute vec3 aColour;attribute float aEmission;
  uniform mat4 uModel;uniform mat4 uViewProjection;uniform mat4 uView;uniform mat4 uLight;uniform bool uLocalMaterial;
@@ -34,6 +59,23 @@ export const FRAGMENT = `
  uniform vec3 uLantern;uniform vec3 uCamera;uniform sampler2D uShadowMap;uniform vec4 uWarmLights[6];uniform vec4 uEnvironment;uniform vec4 uWeather;uniform vec3 uLightDirection;uniform float uRenderOrigin;uniform float uShadowTexel;uniform float uQuality;
  ${NOISE}
  ${TERRAIN_CHANNELS_GLSL}
+ ${CLOUDS}
+ uniform vec2 uClimate;
+ uniform vec3 uSleigh;
+ uniform float uHdr;
+ // Cook-Torrance GGX distribution with Schlick Fresnel and Smith masking.
+ vec3 specularGGX(vec3 n,vec3 v,vec3 l,vec3 f0,float rough){
+  vec3 h=normalize(l+v);
+  float nl=max(dot(n,l),.0),nv=max(dot(n,v),.001);
+  float nh=max(dot(n,h),.0),vh=clamp(dot(v,h),.0,1.0);
+  float a=rough*rough,a2=a*a;
+  float d=nh*nh*(a2-1.0)+1.0;
+  float distribution=a2/(3.141593*d*d+.00001);
+  float k=(rough+1.0)*(rough+1.0)*.125;
+  float geometry=(nl/(nl*(1.0-k)+k))*(nv/(nv*(1.0-k)+k));
+  vec3 fresnel=f0+(vec3(1.0)-f0)*pow(1.0-vh,5.0);
+  return fresnel*distribution*geometry/(4.0*nv+.001);
+ }
  float unpackDepth(vec4 value){return dot(value,vec4(1.0/16777216.0,1.0/65536.0,1.0/256.0,1.0))*(255.0/256.0);}
  float visibility(vec3 normal){
   vec3 p=vShadow.xyz/vShadow.w*.5+.5;
@@ -58,7 +100,8 @@ export const FRAGMENT = `
   vec3 ambient=mix(vec3(.10,.15,.25),vec3(.31,.405,.54),uEnvironment.x);
   vec3 direct=mix(vec3(.13,.19,.32),vec3(.55,.48,.40),uEnvironment.x)*(1.0-uEnvironment.w*.48);
   vec3 skyLight=mix(vec3(.05,.079,.14),vec3(.17,.205,.25),uEnvironment.x);
-  vec3 lighting=ambient+sunlight*direct+skylight*skyLight;
+  float cavity=.86+.14*smoothstep(-.35,.68,normal.y);
+  vec3 lighting=cavity*(ambient+skylight*skyLight)+sunlight*direct;
   lighting+=vec3(.018,.047,.038)*uEnvironment.z*skylight;
   vec3 lamp=uLantern-vWorld;
   float warmth=max(dot(normal,normalize(lamp)),0.0)*min(.7,16.0/max(dot(lamp,lamp),1.0));
@@ -90,21 +133,52 @@ export const FRAGMENT = `
   float along=abs(normal.z)>abs(normal.x)?vSurface.x:vSurface.z;
   float fibres=sin(along*7.0+noise(vec2(along*.23,vSurface.y*4.0))*9.0);
   albedo*=1.0+wood*fibres*.065;
-  vec3 lit=albedo*mix(lighting,vec3(1.1),min(vEmission,1.0));
-  lit+=albedo*max(vEmission-1.0,0.0)*.25;
-  if(vEmission>.5){lit.r*=1.02;lit.g*=.88;lit.b*=.82;}
+  float emit=max(0.0,vEmission);
+  float brass=1.0-step(.25,abs(vEmission+1.0));
+  float glass=1.0-step(.25,abs(vEmission+2.0));
+  float cascade=1.0-step(.25,abs(vEmission+3.0));
+  float metal=max(brass,step(.66,vColour.r)*(1.0-smoothstep(.50,.60,vColour.b))*step(.40,vColour.g)*(1.0-step(.5,emit)));
+  float crust=uClimate.y*smoothstep(.53,.93,normal.y)*smoothstep(.10,.81,grain)*.64*(1.0-max(snow,step(.5,emit)));
+  albedo=mix(albedo,vec3(.86,.92,.99),crust);
   vec3 viewDirection=normalize(uCamera-vWorld);
+  float rough=mix(mix(.73,.94,snow),.28,metal);
+  rough=mix(rough,.16,max(glass,river));
+  vec3 f0=mix(vec3(.038),albedo*.82,metal);
+  vec3 lit=albedo*lighting*(1.0-metal*.28);
+  if(uQuality>.5 && (vDepth<380.0 || river>.01)){
+   vec3 highlights=specularGGX(normal,viewDirection,lightDirection,f0,rough)*direct;
+   highlights+=specularGGX(normal,viewDirection,normalize(lamp),f0,rough)*warmth*vec3(1.0,.6,.22);
+   lit+=min(vec3(3.0),highlights)*(.54+.46*sunlight);
+  }
+  vec3 envRay=reflect(-viewDirection,normal);
+  vec3 skyReflection=mix(vec3(.07,.13,.25),vec3(.59,.74,.95),uEnvironment.x);
+  vec3 reflectedSky=mix(vec3(.07,.11,.18),skyReflection,smoothstep(-.42,.57,envRay.y));
+  lit+=reflectedSky*(metal*albedo*.42+glass*vec3(.44,.58,.74));
+  vec3 offset=vWorld-uSleigh;
+  float contact=exp(-dot(offset.xz,offset.xz)*.052)*exp(-abs(offset.y)*.22);
+  lit*=1.0-ground*contact*.42;
+  if(cascade>.5){
+   vec2 ribbon=vec2((vWorld.x+globalZ)*.55,(vWorld.y+uClimate.x*11.0)*.12);
+   float spray=fbm(ribbon)*.75+.25*noise(ribbon*vec2(6.4,1.3));
+   float froth=smoothstep(.45,.70,spray)+.25*pow(max(0.0,1.0-abs(dot(viewDirection,normal))),3.0);
+   lit=mix(albedo,vec3(.92,.97,1.0),clamp(froth,0.0,1.0))*(ambient+direct*.64+skyLight);
+  }
+  if(emit>.0){
+    vec3 lampColour=albedo*vec3(1.10,.94,.86)*(1.0+max(emit-1.0,.0)*(.34+uHdr*.85));
+    lit=mix(lit,lampColour,min(emit,1.0));
+  }
   float sparkle=pow(max(dot(normal,normalize(lightDirection+viewDirection)),0.0),72.0);
   lit+=vec3(.12,.14,.18)*sparkle*snow*close;
-  float metal=step(.66,vColour.r)*(1.0-smoothstep(.50,.60,vColour.b))*step(.40,vColour.g)*(1.0-step(.5,vEmission));
-  lit+=vec3(.32,.24,.14)*pow(max(dot(normal,normalize(lightDirection+viewDirection)),0.0),44.0)*metal;
   // Fine crystals and elongated splits in the ice catch the low winter sun.
   if(river>.001){
     vec2 iceUv=vec2(vWorld.x,globalZ);
     float crack=1.0-smoothstep(.0,.023,abs(noise(iceUv*vec2(.22,.07)+fbm(iceUv*.42)*.19)-.51));
     vec3 reflected=reflect(-viewDirection,normalize(normal+detail*.045));
     float fresnel=.15+.7*pow(1.0-clamp(dot(normal,viewDirection),0.0,1.0),3.0);
-    vec3 reflection=mix(vec3(.07,.15,.25),vec3(.46,.68,.88),uEnvironment.x);
+    float treeLine=.16+.075*sin(reflected.x*13.0)+.065*noise(reflected.xz*17.0+iceUv*.011);
+    float ridge=smoothstep(treeLine-.02,treeLine+.035,reflected.y);
+    vec3 reflection=mix(vec3(.11,.18,.25)*(.36+.64*uEnvironment.x),skyReflection,ridge);
+    reflection+=vec3(1.0,.53,.19)*min(localWarmth,.8)*.7;
     reflection+=vec3(.13,.62,.46)*uEnvironment.z*(.4+.6*sin(reflected.x*17.0+reflected.z*4.0));
     reflection+=vec3(1.0,.76,.54)*pow(max(dot(reflected,lightDirection),0.0),52.0);
     lit=mix(lit,reflection,river*fresnel)+crack*river*vec3(.17,.22,.26)*close;
@@ -125,7 +199,14 @@ export const FRAGMENT = `
   float cloudBank=exp(-pow(abs(vWorld.y-148.0)*.036,2.0))*uEnvironment.w;
   float wisps=smoothstep(.26,.77,fbm(vec2(vWorld.x,globalZ)*.006));
   fog+=cloudBank*wisps*(1.0-fog)*(1.0-exp(-vDepth*.009))*.86;
+  vec2 drift=vec2(vWorld.x,globalZ)-vec2(uClimate.x*uWeather.y*.65,uClimate.x*uWeather.z);
+  float powder=smoothstep(.49,.80,noise(drift*vec2(.065,.27)))*uWeather.x*ground;
+  lit=mix(lit,skyReflection,powder*.38);
   vec3 result=mix(lit,fogColour,fog);
+  if(vDepth>38.0 && uQuality>1.5 && uEnvironment.w>.16){
+    vec2 layer=cloudLayer(vec3(uCamera.xy,uCamera.z-uRenderOrigin),-viewDirection,vDepth,uEnvironment.w,uClimate.x,uQuality);
+    result=result*(1.0-layer.x)+fogColour*layer.y;
+  }
   gl_FragColor=vec4(pow(max(result,vec3(0.0)),vec3(.94)),1.0);
  }
 `;
@@ -133,8 +214,9 @@ export const DEPTH_VERTEX = `attribute vec3 aPosition;uniform mat4 uModel;unifor
 export const DEPTH_FRAGMENT = `precision highp float;void main(){vec4 encoded=fract(gl_FragCoord.z*vec4(16777216.0,65536.0,256.0,1.0));encoded-=encoded.xxyz*vec4(0.0,1.0/256.0,1.0/256.0,1.0/256.0);gl_FragColor=encoded*(256.0/255.0);}`;
 export const SKY_VERTEX = `attribute vec2 aPosition;varying vec2 vUv;void main(){vUv=aPosition*.5+.5;gl_Position=vec4(aPosition,1.0,1.0);}`;
 export const SKY_FRAGMENT = `
- precision highp float;varying vec2 vUv;uniform float uHorizon;uniform float uAspect;uniform float uAzimuth;uniform float uTime;uniform vec2 uSolar;uniform vec4 uEnvironment;uniform vec4 uWeather;
+ precision highp float;varying vec2 vUv;uniform float uHorizon;uniform float uAspect;uniform vec3 uEye;uniform float uFovScale;uniform float uQuality;uniform float uAzimuth;uniform float uTime;uniform vec2 uSolar;uniform vec4 uEnvironment;uniform vec4 uWeather;
  ${NOISE}
+ ${CLOUDS}
  void main(){
   float height=clamp((vUv.y-uHorizon)/max(1.0-uHorizon,.1),0.0,1.0);
   float day=uEnvironment.x,night=uEnvironment.y,cloudCover=uEnvironment.w;
@@ -196,6 +278,10 @@ export const SKY_FRAGMENT = `
   float tail=exp(-abs(streak.y-streak.x*.355/uAspect)*750.0)*exp(-abs(streak.x)*28.0);
   sky+=vec3(.63,.82,1.0)*tail*night*smoothstep(.0,.03,meteor)*(1.0-smoothstep(.32,.45,meteor));
   sky=mix(sky,sky*.74+vec3(.045,.055,.07),cloudCover*.24);
+  vec2 screen=(vUv-vec2(.5,uHorizon))*vec2(uAspect,1.0)*uFovScale;
+  vec3 ray=normalize(vec3(sin(uAzimuth)+screen.x*cos(uAzimuth),screen.y,-cos(uAzimuth)+screen.x*sin(uAzimuth)));
+  vec2 layer=cloudLayer(uEye,ray,1800.0,uEnvironment.w,uTime,uQuality);
+  sky=sky*(1.0-layer.x)+mix(vec3(.095,.14,.23),vec3(.84,.88,.95),day)*layer.y;
   gl_FragColor=vec4(sky,1.0);
  }
 `;
@@ -214,33 +300,59 @@ export const GLOW_VERTEX = `attribute vec4 aGlow;uniform mat4 uViewProjection;un
 export const GLOW_FRAGMENT = `precision mediump float;varying float vAlpha;void main(){float radius=length(gl_PointCoord-.5)*2.0;float glow=exp(-radius*radius*5.0)*(1.0-smoothstep(.2,1.0,radius));gl_FragColor=vec4(1.0,.46,.09,glow*vAlpha);}`;
 
 
-// A single textured pass keeps multisampling on the main framebuffer.
+// High quality renders to a half-float target where supported. The fallback uses the canvas copy.
 export const FINISH_FRAGMENT = `
  precision highp float;
  varying vec2 vUv;
  uniform sampler2D uImage;
+ uniform sampler2D uDepth;
+ uniform float uHasDepth;
+ uniform float uHdr;
+ float rangeAt(vec2 p) {
+   // Recover view-space distance using the scene camera near and far planes.
+   return .4/(1.0-texture2D(uDepth,p).r*(1.0-.4/6000.0));
+ }
+ // Hable-style soft shoulder above 65% diffuse white preserves snow and brass detail.
+ vec3 toneMap(vec3 c){
+   vec3 over=max(c-.65,0.0);
+   return min(c,vec3(.65))+.35*over/(over+.35);
+ }
  uniform vec2 uPixel;
  uniform float uNight;
  uniform float uFocus;
  vec3 bright(vec3 c){return c*max(0.0,max(c.r,c.b)-.79);}
  void main() {
   vec3 base=texture2D(uImage,vUv).rgb;
+  float depth=uHasDepth>.5?rangeAt(vUv):6000.0;
+  float ao=0.0;
   vec3 neighbours=vec3(0.0),bloom=vec3(0.0);
+  vec3 lo=base,hi=base;
   for(int i=0;i<8;i++){
    float a=float(i)*.78539816;
    vec2 d=vec2(cos(a),sin(a))*uPixel;
    vec3 nearColour=texture2D(uImage,vUv+d*2.1).rgb;
    neighbours+=nearColour;
+   lo=min(lo,nearColour);
+   hi=max(hi,nearColour);
+   if(depth<340.0){
+     float radius=clamp(480.0/depth,2.0,9.0);
+     float delta=depth-rangeAt(vUv+d*radius);
+     ao+=smoothstep(.05,.34,delta)*(1.0-smoothstep(.9,4.5,delta));
+   }
    bloom+=bright(nearColour)+bright(texture2D(uImage,vUv+d*6.0).rgb);
   }
   vec2 center=vUv-.5;
   float vignette=dot(center,center);
   vec3 graded=mix(base,neighbours*.125,smoothstep(.03,.3,vignette)*uFocus);
-  graded+=bloom*(.023+.058*uNight);
+  float edge=clamp(dot(hi-lo,vec3(.299,.587,.114))-.12,0.0,.5);
+  graded=mix(graded,neighbours*.125,edge*.28*uHdr);
+  graded*=1.0-ao*.035;
+  graded+=min(bloom,vec3(15.0))*(.023+.058*uNight);
+  if(uHdr>.5)graded=toneMap(max(graded,0.0));
   graded*=1.0-.25*vignette;
   graded=mix(graded,graded*graded*(3.0-2.0*graded),.09);
   // Keep the original scene intact on platforms without a readable drawing buffer.
-  float copied=step(.00001,dot(base,vec3(1.0)));
+  float copied=max(uHdr,step(.00001,dot(base,vec3(1.0))));
   gl_FragColor=vec4(graded,copied);
  }
 `;

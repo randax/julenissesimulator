@@ -24,7 +24,7 @@ Start with **Sledeskolen** for a short assisted lesson. **Julaften** asks you to
 - A standard gamepad uses the left stick for flight, right stick for aim, triggers for speed and A for throws.
 - The map offers west, river and east routes. With flight assistance enabled, neutral controls follow the selected path. For manual landing, approach the centre of the valley at less than 145 km/h, level the runners and descend slower than 5 m/s.
 
-Each house counts once within 10 metres. Roof hits earn 1,000 points and chimneys earn 2,000. Ground scores taper to zero at 30 metres. Repeated throws earn only improvements. Fresh deliveries can earn bonuses for high speed, storms, hidden cabins, fragile gifts, express deliveries and five or ten consecutive successes. A safe landing adds up to 2,000 points. Results and preferences stay on the device.
+Each house counts once within 10 metres. Roof hits earn 1,000 points and chimneys earn 2,000. Ground scores taper to zero at 30 metres. Repeated throws earn only improvements. Fresh deliveries can earn bonuses for high speed, storms, hidden cabins, fragile gifts, express deliveries and five or ten consecutive successes. A safe landing adds up to 2,000 points. Open **Min slede** to switch between up to eight local pilots, inspect badges and choose a finish. Land once for Midnattsblå. Deliver to ten houses and finish a side mission for Nordlys. Profiles and preferences stay on this device. From the results screen you can optionally publish a personal best with a generated nickname. Each mode and difficulty has its own top ten. Scores are self-reported and intended for friendly play.
 
 The world features six regions, seeded villages, wildlife, animated residents and airborne couriers. Automatic graphics adapts to frame rate. Mobile, medium, high and ultra presets control shadows, particles, resolution and forest range. High and ultra include a screen-space colour and bloom pass. All scenery and music are generated locally. Snow, time of day, flight assistance, slow motion, aiming, contrast and music can be adjusted from settings. Timed missions synchronize the automatic sky with their deadline.
 
@@ -35,3 +35,14 @@ Run `node scripts/export-nissekomm.mjs` and copy the exported files. See [the in
 ## Checks
 
 Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`. Native tests cover flight and landing physics, collisions, camera and animation, delivery scoring, mission results, weather, geometry budgets and streamed terrain. The custom renderer uses procedural geometry, lighting and materials. Collision shapes approximate the visual meshes. Graphics performance depends on WebGL support and device memory.
+
+
+## Winter world and missions
+
+Julaften pauses at Granskogen and Isfjorden for route decisions. The other modes have their own secondary goals. Norwegian dialogue has subtitles and uses the browser's available speech voices when sound and speech are enabled. Six original synthesized arrangements change with region. Snow, gusts and visibility respond to position and altitude.
+
+High and Ultra request half-float rendering and depth textures for tone mapping and ambient occlusion. The renderer falls back when these are unavailable. Materials, simulated sky reflections, accumulating snow, waterfall motion and cloud layers are procedural. Village traffic is decorative.
+
+## Leaderboard
+
+Use Node 24 for the built preview. Run `npm run build` and `npm start` to serve the game with local SQLite. The client-only development server has no ranking endpoint. The Sites deployment uses the worker in `dist/server`, static files in `dist/client` and the DB binding with migrations in `drizzle`. Only opt-in submissions send a random pilot identifier, board key and gameplay statistics. The server hashes the identifier, keeps one best per board, and never receives the local nickname. Clearing browser storage loses local progress. There is no account recovery or competitive anti-cheat.

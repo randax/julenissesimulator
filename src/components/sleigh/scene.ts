@@ -1,3 +1,4 @@
+import { createFilm, releaseFilm, type FilmTarget } from "./film";
 import type { FlightState } from "./flight";
 import {
   identity,
@@ -35,6 +36,8 @@ const LEVELS = {
 };
 export interface SceneOptions extends Partial<EnvironmentOptions>, CameraOptions {
   quality?: GraphicsQuality | "auto";
+  livery?: "classic" | "midnight" | "aurora";
+  speaking?: number;
   seed?: number;
   targets?: readonly DeliveryTarget[];
   cargo?: number;
@@ -151,6 +154,9 @@ export class SleighScene {
   private targets?: readonly DeliveryTarget[];
   private finishProgram!: WebGLProgram;
   private finishTexture: WebGLTexture | null = null;
+  private film: FilmTarget | null = null;
+  private filmSize = "";
+  private snowLoad = 0;
   private finishWidth = 0;
   private finishHeight = 0;
   private moteProgram!: WebGLProgram;
@@ -194,6 +200,8 @@ export class SleighScene {
       this.meshes.clear();
       this.locations.clear();
       this.finishWidth=this.finishHeight=0;
+      this.film = null;
+      this.filmSize = "";
       try {
         this.initialise();
         this.lost = false;
@@ -784,6 +792,8 @@ export class SleighScene {
       !this.previousFlight || state.elapsed < this.previousFlight.elapsed ||
       (state.phase === "ready" && this.previousFlight.phase !== "ready");
     if (!restarted) this.camera[2] += space.originDelta;
+    this.snowLoad = restarted ? 0 : Math.max(0, Math.min(1,
+      this.snowLoad + dt * (environment.snowfall * .017 - environment.daylight * .0015)));
     this.renderOrigin = space.origin;
     const airborne = options.view === "parcel"
       ? delivery?.delivery.packages.slice().reverse().find((parcel) => !parcel.landed)
@@ -904,6 +914,8 @@ export class SleighScene {
       options.gentle,
       movement,
       {
+        livery: options.livery ?? "classic",
+        speaking: options.speaking ?? 0,
         charge: delivery?.charge ?? 0,
         giftIndex: packageMeshIndex({kind:delivery?.aim.kind,id:delivery?.delivery.nextId ?? 1}),
         release: Math.max(0, 1 - (time - this.throwTime) / 0.45),
@@ -936,7 +948,7 @@ export class SleighScene {
     this.drawForest(true);
     this.drawPart(this.rig.root, identity(), true);
     if (delivery) this.drawPackages(delivery, space.origin, true);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bindFilm(profile.tier >= 2);
     gl.enable(gl.DITHER);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     gl.clearColor(0.5, 0.65, 0.75, 1);
@@ -945,6 +957,9 @@ export class SleighScene {
     for (let i = 0; i < 8; i++) gl.disableVertexAttribArray(i);
     gl.useProgram(this.skyProgram);
     gl.uniform1f(this.location(this.skyProgram,"uAzimuth"), azimuth);
+    gl.uniform1f(this.location(this.skyProgram,"uQuality"), profile.tier);
+    gl.uniform3f(this.location(this.skyProgram,"uEye"), this.camera[0], this.camera[1], this.camera[2]-space.origin);
+    gl.uniform1f(this.location(this.skyProgram,"uFovScale"), Math.tan(pose.fov * Math.PI / 360) * 2);
     gl.uniform4fv(this.climate.sky.environment, environmentVector);
     gl.uniform4fv(this.climate.sky.weather, weatherVector);
     gl.uniform1f(this.climate.sky.time, options.gentle ? time * 0.25 : time);
@@ -976,6 +991,9 @@ export class SleighScene {
     gl.uniform2f(this.location(this.program,"uBreeze"), time, sway);
     gl.uniform1f(this.location(this.program,"uShadowTexel"), 1 / this.shadowSize);
     gl.uniform1f(this.location(this.program,"uQuality"), profile.tier);
+    gl.uniform2f(this.location(this.program,"uClimate"), time, this.snowLoad);
+    gl.uniform1f(this.location(this.program,"uHdr"), this.film ? 1 : 0);
+    gl.uniform3f(this.location(this.program, "uSleigh"),state.x,state.altitude,-rendering.distance);
     gl.uniform1f(this.uniforms.renderOrigin, space.origin);
     gl.uniformMatrix4fv(this.uniforms.viewProjection, false, viewProjection);
     gl.uniformMatrix4fv(this.uniforms.view, false, view);
@@ -1142,21 +1160,39 @@ export class SleighScene {
     gl.bindRenderbuffer(gl.RENDERBUFFER, this.shadowDepth);
     gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, this.shadowSize, this.shadowSize);
   }
+  private bindFilm(enabled: boolean) {
+    const gl = this.gl, width = this.canvas.width, height = this.canvas.height;
+    const key = enabled ? width+"x"+height : "";
+    if (key !== this.filmSize) {
+      releaseFilm(gl, this.film);
+      this.filmSize = key;
+      this.film = enabled ? createFilm(gl, width, height) : null;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.film?.frame ?? null);
+  }
   private finish(night: number, photo: boolean) {
     const gl = this.gl, w = this.canvas.width, h = this.canvas.height;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     if (!w || !h || !this.finishTexture) return;
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.finishTexture);
-    if (w !== this.finishWidth || h !== this.finishHeight) {
+    gl.bindTexture(gl.TEXTURE_2D, this.film?.colour ?? this.finishTexture);
+    if (!this.film && (w !== this.finishWidth || h !== this.finishHeight)) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, w, h, 0, gl.RGB, gl.UNSIGNED_BYTE, null);
       this.finishWidth = w;
       this.finishHeight = h;
     }
-    gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,w,h);
+    if (!this.film) gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,w,h);
     gl.disable(gl.DEPTH_TEST);
     for (let i=0; i<8; i++) gl.disableVertexAttribArray(i);
     gl.useProgram(this.finishProgram);
     gl.uniform1i(this.location(this.finishProgram, "uImage"),0);
+    gl.uniform1f(this.location(this.finishProgram, "uHdr"),this.film ? 1 : 0);
+    gl.uniform1f(this.location(this.finishProgram, "uHasDepth"),this.film?.depth ? 1 : 0);
+    // A disabled sampler still needs a complete, non-attached texture on WebGL 1.
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D,this.film?.depth ?? this.shadowTexture);
+    gl.uniform1i(this.location(this.finishProgram, "uDepth"),1);
+    gl.activeTexture(gl.TEXTURE0);
     gl.uniform2f(this.location(this.finishProgram, "uPixel"),1/w,1/h);
     gl.uniform1f(this.location(this.finishProgram, "uNight"),night);
     gl.uniform1f(this.location(this.finishProgram, "uFocus"),photo ? .55 : 0);
@@ -1251,6 +1287,9 @@ export class SleighScene {
     if (this.moteProgram) gl.deleteProgram(this.moteProgram);
     if (this.finishProgram) gl.deleteProgram(this.finishProgram);
     if (this.finishTexture) gl.deleteTexture(this.finishTexture);
+    releaseFilm(gl, this.film);
+    this.film = null;
+    this.filmSize = "";
     this.locations.clear();
     if (this.glowBuffer) gl.deleteBuffer(this.glowBuffer);
     if (this.glowProgram) gl.deleteProgram(this.glowProgram);

@@ -10,8 +10,13 @@ import {
 
 import { createPassenger, type PassengerRig } from "./characters.ts";
 import { createPackageMeshes } from "./package-models.ts";
-import { createCarriage, createCargoStages } from "./carriage.ts";
-import { createMotion, stepMotion, type Kinematics } from "./motion.ts";
+import { createCarriage, createCargoStages, type Livery } from "./carriage.ts";
+import {
+  createMotion,
+  stepMotion,
+  stepFabric,
+  type Kinematics,
+} from "./motion.ts";
 
 const cream = colour(0xd5c8aa),
   dark = colour(0x302d28),
@@ -21,7 +26,13 @@ function mesh(build: (m: MeshBuilder) => void, position: Vec3 = [0, 0, 0]) {
   build(m);
   return part(m.build(), position);
 }
-function chain(m: MeshBuilder, points: Vec3[], radius: number, tint = gold, sides = 7) {
+function chain(
+  m: MeshBuilder,
+  points: Vec3[],
+  radius: number,
+  tint = gold,
+  sides = 7,
+) {
   for (let i = 1; i < points.length; i++)
     m.rod(points[i - 1], points[i], radius, tint, sides);
 }
@@ -32,7 +43,7 @@ interface Deer {
   head: ModelPart;
   ears: ModelPart[];
   tail: ModelPart;
-  legs: { hip: ModelPart; knee: ModelPart }[];
+  legs: { hip: ModelPart; knee: ModelPart; fetlock: ModelPart }[];
   phase: number;
 }
 function reindeer(position: Vec3, phase: number): Deer {
@@ -96,14 +107,46 @@ function reindeer(position: Vec3, phase: number): Deer {
       }
     }
     m.ellipsoid([0, 3.43, -0.12], [0.49, 0.225, 1.06], colour(0x76604a), 16, 7);
-    for (let i = 0; i < 15; i++) {
-      const a = (i / 15) * Math.PI * 2;
-      m.ellipsoid(
-        [Math.cos(a) * 0.57, 2.57 + Math.sin(a) * 0.61, 1.64],
-        [0.11, 0.2, 0.15],
-        i % 3 ? cream : colour(0xc4b38e),
-        7,
-        5,
+    // Flat, tapered guard hairs follow the rump instead of a rigid circular fringe.
+    for (let i = 0; i < 320; i++) {
+      const a = i * 2.39996 + phase,
+        t = Math.sqrt((i + 0.5) / 320);
+      const x = 0.721 * Math.sin(a) * t,
+        y = 0.823 * Math.cos(a) * t;
+      const z = 1.17 + 0.72 * Math.sqrt(1 - t * t);
+      const root: Vec3 = [x, 2.6 + y, z],
+        mid: Vec3 = [x * 0.985, 2.6 + y - 0.043, z + 0.035];
+      const tip: Vec3 = [
+        x * 0.964,
+        2.6 + y - 0.13 - 0.032 * Math.sin(i * 1.712),
+        z + 0.039,
+      ];
+      const width = 0.014 + 0.012 * Math.sin(i * 0.86) ** 2;
+      const shade =
+        i % 7 === 0 ? colour(0xb7aa8a) : i % 3 ? cream : colour(0xe7d9ba);
+      m.triangle(
+        [root[0] - width, root[1], root[2]],
+        mid,
+        [root[0] + width, root[1], root[2]],
+        shade,
+      );
+      m.triangle([root[0] + width, root[1], root[2]], mid, tip, shade);
+    }
+    // A pale ruff flares from the cheeks into the sternum.
+    for (let i = 0; i < 128; i++) {
+      const a = i * 2.39996,
+        t = (i + 0.5) / 128;
+      const radius = 0.59 * Math.sqrt(1 - (t - 0.34) ** 2);
+      const x = radius * Math.sin(a),
+        y = 2.55 + t * 1.48,
+        z = -1.24 - radius * Math.cos(a) - t * 0.19;
+      m.rod(
+        [x, y, z],
+        [x * 1.12, y - 0.24, z - 0.06 * Math.cos(a) + 0.11],
+        0.045,
+        Math.cos(a) > 0.1 ? (i % 4 ? cream : winterCoat) : fur,
+        3,
+        0.002,
       );
     }
     for (const side of [-1, 1])
@@ -137,7 +180,63 @@ function reindeer(position: Vec3, phase: number): Deer {
     (m) => {
       m.ellipsoid([0, 0, 0], [0.46, 0.61, 0.69], fur, 16, 10);
       m.ellipsoid([0, -0.21, -0.64], [0.34, 0.31, 0.6], colour(0xb49b7a));
-      m.ellipsoid([0, -0.2, -1.14], [0.3, 0.2, 0.16], dark);
+      m.ellipsoid([0, -0.2, -1.14], [0.3, 0.2, 0.16], dark, 14, 9, -2);
+      m.ellipsoid([0, -0.39, -0.74], [0.282, 0.142, 0.47], cream, 14, 7);
+      for (const side of [-1, 1]) {
+        chain(
+          m,
+          [
+            [side * 0.223, -0.371, -1.112],
+            [side * 0.309, -0.335, -0.842],
+            [side * 0.32, -0.299, -0.658],
+          ],
+          0.015,
+          dark,
+          4,
+        );
+        m.ellipsoid(
+          [side * 0.385, 0.093, -0.338],
+          [0.083, 0.114, 0.145],
+          cream,
+          12,
+          7,
+        );
+        m.ellipsoid(
+          [side * 0.429, 0.067, -0.368],
+          [0.055, 0.082, 0.096],
+          colour(0x362417),
+          12,
+          8,
+          -2,
+        );
+        m.ellipsoid(
+          [side * 0.463, 0.068, -0.404],
+          [0.035, 0.039, 0.065],
+          colour(0x130f0e),
+          10,
+          5,
+          -2,
+        );
+        m.ellipsoid(
+          [side * 0.49, 0.093, -0.415],
+          [0.012, 0.012, 0.019],
+          colour(0xf9eaca),
+          6,
+          4,
+          0.75,
+        );
+        for (let i = 0; i < 7; i++) {
+          const q = i / 6;
+          m.rod(
+            [side * (0.408 + 0.05 * q), 0.143, -0.281 - 0.14 * q],
+            [side * (0.475 + 0.04 * q), 0.195, -0.32 - 0.14 * q],
+            0.01,
+            dark,
+            3,
+            0.001,
+          );
+        }
+      }
       for (const side of [-1, 1]) {
         m.ellipsoid(
           [side * 0.433, 0.085, -0.33],
@@ -255,32 +354,67 @@ function reindeer(position: Vec3, phase: number): Deer {
   const legs: Deer["legs"] = [];
   for (const side of [-1, 1])
     for (const front of [-1, 1]) {
+      const rear = front === 1;
       const knee = mesh(
         (m) => {
-          m.rod([0, 0, 0], [0, -1.05, -0.05], 0.105, fur);
-          m.ellipsoid([0, -0.1, 0], [0.145, 0.18, 0.15], winterCoat, 8, 5);
-          m.rod([0, -0.7, -0.035], [0, -1, -0.09], 0.11, cream, 7, 0.135);
-          for (const toe of [-1, 1])
-            m.ellipsoid(
-              [toe * 0.084, -1.11, -0.14],
-              [0.082, 0.14, 0.235],
-              dark,
-              9,
-              5,
-            );
+          // The hock angles back on hind legs. Forelegs have narrower carpal joints.
+          const hock: Vec3 = [0, -0.17, rear ? 0.115 : -0.05];
+          m.rod([0, 0, 0], hock, 0.148, winterCoat, 9, 0.112);
+          m.ellipsoid(hock, [0.138, 0.18, 0.145], winterCoat, 10, 6);
+          m.rod(hock, [0, -0.85, -0.052], 0.118, fur, 9, 0.079);
+          m.rod([0, -0.56, 0.015], [0, -0.85, -0.045], 0.086, cream, 7, 0.105);
         },
         [0, -0.95, 0],
       );
+      const fetlock = mesh(
+        (m) => {
+          m.ellipsoid([0, 0, 0], [0.117, 0.12, 0.128], cream, 10, 6);
+          m.rod([0, 0, 0], [0, -0.175, -0.041], 0.098, cream, 9, 0.125);
+          for (const toe of [-1, 1]) {
+            m.ellipsoid(
+              [toe * 0.081, -0.25, -0.116],
+              [0.078, 0.131, 0.212],
+              dark,
+              10,
+              6,
+            );
+            m.ellipsoid(
+              [toe * 0.083, -0.17, 0.089],
+              [0.044, 0.065, 0.064],
+              dark,
+              7,
+              4,
+            );
+          }
+        },
+        [0, -0.85, -0.052],
+      );
+      knee.children.push(fetlock);
       const hip = mesh(
         (m) => {
-          m.ellipsoid([0, -0.4, 0], [0.22, 0.66, 0.25], fur);
+          m.ellipsoid(
+            [0, -0.18, rear ? -0.07 : 0.055],
+            [rear ? 0.285 : 0.24, 0.58, rear ? 0.36 : 0.26],
+            fur,
+            14,
+            8,
+          );
+          m.rod([0, -0.34, 0], [0, -0.89, 0], 0.208, fur, 9, 0.14);
+          m.rod(
+            [side * 0.12, -0.39, -0.01],
+            [side * 0.095, -0.766, -0.042],
+            0.083,
+            winterCoat,
+            7,
+            0.013,
+          );
           m.rod([0, 0, 0], [0, -0.95, 0], 0.15, fur);
         },
         [side * 0.55, 2.2, front * 1.05],
       );
       hip.children.push(knee);
       body.children.push(hip);
-      legs.push({ hip, knee });
+      legs.push({ hip, knee, fetlock });
     }
   return {
     root: part(null, position, [body]),
@@ -294,6 +428,8 @@ function reindeer(position: Vec3, phase: number): Deer {
 }
 
 export interface RigActivity {
+  livery?: Livery;
+  speaking?: number;
   charge?: number;
   giftIndex?: number;
   release?: number;
@@ -324,9 +460,13 @@ export interface SleighRig {
 }
 export function createSleighRig(): SleighRig {
   const carriage = createCarriage();
+  // Paint variants are built only on first selection. Switching keeps the same
+  // passengers and all animated attachments in the scene graph.
+  const liveries = new Map<Livery, Float32Array>([["classic", carriage.mesh!]]);
   const julius = createPassenger(true, [-1.05, 2.0, -0.4]),
     helper = createPassenger(false, [1.05, 2.0, -0.4]);
   carriage.children.push(julius.root, helper.root);
+  const fabricVelocity = helper.scarfLinks.map((): Vec3 => [0, 0, 0]);
   const team = [
     reindeer([-4.5, 0.4, -17], 0),
     reindeer([4.5, 0.4, -17], 1.7),
@@ -388,6 +528,10 @@ export function createSleighRig(): SleighRig {
     reins,
     reset(time = 0) {
       motion = createMotion();
+      helper.scarfLinks.forEach((link, index) => {
+        link.rotation = [0, 0, 0];
+        fabricVelocity[index].fill(0);
+      });
       gaitTime = 0;
       lastTime = time;
       root.rotation = [0, 0, 0];
@@ -400,6 +544,13 @@ export function createSleighRig(): SleighRig {
         n !== undefined && Number.isFinite(n)
           ? Math.max(0, Math.min(1, n))
           : fallback;
+      const livery = activity.livery ?? "classic";
+      let coach = liveries.get(livery);
+      if (!coach) {
+        coach = createCarriage(livery).mesh!;
+        liveries.set(livery, coach);
+      }
+      carriage.mesh = coach;
       const charge = unit(activity.charge),
         release = unit(activity.release);
       const stamina = unit(activity.stamina, 1),
@@ -409,7 +560,10 @@ export function createSleighRig(): SleighRig {
       const breeze = Math.max(-1, Math.min(1, (activity.wind ?? 0) / 16));
       const swing = gentle ? 0.25 : 1;
       cargo.mesh = cargoStages[Math.round(load * 4)];
-      heldGift.mesh = charge > 0 && load > 0 ? (giftMeshes[activity.giftIndex ?? 0] ?? giftMeshes[0]) : null;
+      heldGift.mesh =
+        charge > 0 && load > 0
+          ? (giftMeshes[activity.giftIndex ?? 0] ?? giftMeshes[0])
+          : null;
       const dt = Math.max(0, Math.min(0.1, time - lastTime));
       const input = movement ?? {
         lateralVelocity: flying ? (-bank / 0.3) * 60 : 0,
@@ -442,10 +596,54 @@ export function createSleighRig(): SleighRig {
         const phase = passenger === julius ? 0 : 1.73;
         passenger.torso.position[1] =
           swing * (0.016 * Math.sin(time * 2.4 + phase) + success * 0.05);
-        const blink = (time + phase) % 3.85;
-        passenger.lids.position[2] = blink < 0.115 ? 0 : 0.4;
+        const blink = (time + phase + 0.8) % 3.85;
+        const closure = Math.max(0, 1 - Math.abs(blink - 0.083) / 0.083);
+        const eyeScale = passenger.eyes as ModelPart & { scale: Vec3 };
+        eyeScale.scale = [1, 1 - 0.978 * closure, 1];
+        passenger.eyes.position[0] =
+          Math.sin(time * 0.8 + phase) * 0.004 - motion.roll * 0.018;
+        passenger.lids.position[2] = closure > 0.65 ? 0 : 0.4;
+        passenger.brows.position[1] =
+          0.29 +
+          0.031 * success +
+          0.006 * Math.sin(time * 2 + phase) -
+          0.009 * (1 - stamina);
+        passenger.brows.rotation[2] =
+          0.045 * success * Math.sin(time * 2 + phase);
+        const talk =
+          unit(activity.speaking) * (0.5 + 0.5 * Math.sin(14 * time + phase));
+        passenger.curls.rotation[0] =
+          swing *
+          (-speed / 1600 + 0.032 * Math.sin(6 * time + phase) + talk * 0.05);
+        passenger.curls.rotation[2] =
+          swing *
+          (breeze * 0.14 +
+            motion.roll * 0.22 +
+            0.028 * Math.sin(8 * time + phase));
+        passenger.scarfLinks.forEach((link, index) => {
+          const drag = Math.min(speed / 260, 1);
+          const gust = 0.2 + 0.8 * drag;
+          stepFabric(
+            link.rotation,
+            fabricVelocity[index],
+            [
+              swing *
+                (-drag * 0.086 +
+                  0.074 * gust * Math.sin(time * 7 - index * 0.83)),
+              swing *
+                (breeze * 0.088 +
+                  0.057 * gust * Math.cos(time * 5.6 - index * 0.79)),
+              swing *
+                (0.12 * gust * Math.cos(time * 5.22 - index * 0.83) +
+                  motion.roll * 0.27),
+            ],
+            index,
+            dt,
+          );
+        });
         passenger.smile.rotation[0] = success * 0.36;
-        passenger.smile.position[1] = -0.318 + success * 0.021;
+        passenger.smile.position[1] = -0.318 + success * 0.021 - talk * 0.035;
+        passenger.smile.position[2] = passenger === julius ? -0.585 : -0.447;
         passenger.torso.rotation[0] = -motion.pitch * 0.2;
         passenger.torso.rotation[2] = -motion.roll * 0.28;
         passenger.head.rotation[0] =
@@ -492,11 +690,21 @@ export function createSleighRig(): SleighRig {
           motion.roll * 0.2 +
           Math.sin(time * 1.12 + deer.phase) * (flying ? 0.036 : 0.19);
         deer.head.rotation[2] = Math.sin(cycle * 0.5) * 0.035;
-        deer.legs.forEach(({ hip, knee }, index) => {
+        deer.legs.forEach(({ hip, knee, fetlock }, index) => {
           const gait = cycle + (index === 0 || index === 3 ? 0 : Math.PI);
-          hip.rotation[0] = Math.sin(gait) * (flying ? 0.72 : 0.025);
+          const rear = index % 2 === 1;
+          const extension = Math.sin(gait);
+          const power = flying ? 0.85 + 0.15 * stamina : 0.035;
+          const fold = Math.max(0, Math.sin(gait + 1));
+          hip.rotation[0] =
+            power *
+            (extension * (rear ? 0.68 : 0.75) +
+              0.075 * Math.sin(2 * gait + deer.phase));
+          hip.rotation[2] = (index < 2 ? -1 : 1) * (0.035 + 0.029 * fold);
+          fetlock.rotation[0] =
+            power * ((rear ? -0.24 : 0.37) * fold - 0.11 * extension);
           knee.rotation[0] = flying
-            ? (ground ? 0.04 : 0.2) + Math.max(0, Math.sin(gait + 1.0)) * 0.9
+            ? (ground ? 0.04 : 0.2) + fold * (rear ? -0.65 : 0.87)
             : 0.045;
         });
         deer.root.rotation[2] = -motion.roll * 0.15;

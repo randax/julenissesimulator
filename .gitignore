@@ -7,3 +7,6 @@ out/
 
 .omx/
 artifacts/
+
+dist/
+.slede-local.sqlite*

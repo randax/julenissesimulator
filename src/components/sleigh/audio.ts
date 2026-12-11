@@ -1,16 +1,9 @@
-/** A small original winter waltz. MIDI values keep the score independent of sample rate. */
-const chords = [
-  [50, 57, 62, 66], [47, 54, 59, 62], [43, 50, 59, 62], [45, 52, 57, 64],
-  [42, 49, 57, 62], [43, 50, 59, 64], [45, 52, 61, 67], [50, 57, 62, 66],
-];
-const melody = [
-  74, 0, 76, 78, 81, 0, 83, 81, 78, 76, 74, 0,
-  71, 0, 74, 78, 79, 0, 81, 0, 76, 73, 69, 0,
-  74, 78, 81, 85, 86, 0, 83, 81, 79, 76, 74, 0,
-  73, 76, 79, 81, 73, 0, 74, 0, 0, 69, 0, 0,
-];
+import { Orchestra, SCORE_LENGTH, scoreStep } from "./score.ts";
+import { Narrator, type Speaker } from "./voices.ts";
+
 const frequency = (note: number) => 440 * 2 ** ((note - 69) / 12);
-const unit = (n: number) => Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0;
+const unit = (n: number) =>
+  Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0;
 
 /** All nodes are local to one simulator and created only after a user gesture. */
 export class SleighAudio {
@@ -30,13 +23,53 @@ export class SleighAudio {
   private snowfall = 0;
   private strain = 0;
   private beat = 0;
-  private region = 0;
-  setRegion(index:number) {
-    if(this.region===index)return;
-    this.region=index;
-    if(index>0)this.bell(330+index*55,.18);
+  private orchestra: Orchestra | null = null;
+  private voicesEnabled = true;
+  private speaking = false;
+  private grounded = false;
+  private nextHooves = 0;
+  private nextBreath = 0;
+  private nextTower = 0;
+  private bank = 0;
+  private airPan: StereoPannerNode | null = null;
+  private narrator = new Narrator((active) => {
+    this.speaking = active;
+    this.mixMusic();
+  });
+
+  private mixMusic() {
+    if (this.context)
+      this.music?.gain.setTargetAtTime(
+        this.musicEnabled ? (this.speaking ? 0.23 : 1) : 0,
+        this.context.currentTime,
+        0.085,
+      );
   }
-  miss(){this.tone(330,.09,.4,0,"triangle",196);}
+  setVoices(enabled: boolean) {
+    this.voicesEnabled = enabled;
+    if (!enabled) this.narrator.stop();
+  }
+  speak(speaker: Speaker, line: string) {
+    if (this.active && !this.paused && this.voicesEnabled)
+      this.narrator.speak(speaker, line);
+  }
+  setSurface(grounded: boolean) {
+    if (grounded && !this.grounded && this.speed > 0.08) {
+      this.rustle(2250, 190, 0.9, 0.56);
+      this.tone(115, 0.14, 0.38, 0, "triangle", 48);
+    }
+    this.grounded = grounded;
+  }
+  private region = 0;
+  setRegion(index: number) {
+    if (this.region === index) return;
+    this.region = index;
+    this.beat = 0;
+    if (index > 0) this.bell(330 + index * 55, 0.18);
+  }
+  miss() {
+    this.tone(330, 0.09, 0.4, 0, "triangle", 196);
+  }
 
   private nextBeat = 0;
   private nextJingle = 0;
@@ -48,10 +81,14 @@ export class SleighAudio {
       this.context = ctx;
       this.master = ctx.createGain();
       this.master.gain.value = 0;
-      this.master.connect(ctx.destination);
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -16;
+      limiter.ratio.value = 5;
+      this.master.connect(limiter).connect(ctx.destination);
       this.music = ctx.createGain();
       this.music.gain.value = this.musicEnabled ? 1 : 0;
       this.music.connect(this.master);
+      this.orchestra = new Orchestra(ctx, this.music);
       this.noise = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate);
       const data = this.noise.getChannelData(0);
       for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
@@ -63,14 +100,23 @@ export class SleighAudio {
       this.airFilter.frequency.value = 420;
       this.wind = ctx.createGain();
       this.wind.gain.value = 0.08;
-      source.connect(this.airFilter).connect(this.wind).connect(this.master);
+      this.airPan = ctx.createStereoPanner();
+      source
+        .connect(this.airFilter)
+        .connect(this.wind)
+        .connect(this.airPan)
+        .connect(this.master);
       source.start();
     }
     const ctx = this.context;
     await ctx.resume();
     if (this.context !== ctx) return;
     this.active = true;
-    this.master?.gain.setTargetAtTime(this.paused ? 0 : 0.22, ctx.currentTime, 0.035);
+    this.master?.gain.setTargetAtTime(
+      this.paused ? 0 : 0.22,
+      ctx.currentTime,
+      0.035,
+    );
     this.nextBeat = this.nextJingle = ctx.currentTime + 0.05;
     if (!this.timer) this.timer = setInterval(() => this.schedule(), 80);
   }
@@ -78,6 +124,7 @@ export class SleighAudio {
   setPaused(paused: boolean) {
     if (paused === this.paused) return;
     this.paused = paused;
+    if (paused) this.narrator.stop();
     if (this.context && this.active) {
       const now = this.context.currentTime;
       this.master?.gain.setTargetAtTime(paused ? 0 : 0.22, now, 0.04);
@@ -88,7 +135,7 @@ export class SleighAudio {
   setMusic(enabled: boolean) {
     if (enabled === this.musicEnabled) return;
     this.musicEnabled = enabled;
-    if (this.context) this.music?.gain.setTargetAtTime(enabled ? 1 : 0, this.context.currentTime, 0.06);
+    this.mixMusic();
   }
 
   setWeather(wind: number) {
@@ -100,20 +147,35 @@ export class SleighAudio {
   }
 
   setFlight(bank: number, pitch: number, night: number, snowfall: number) {
+    this.bank = Number.isFinite(bank) ? Math.max(-1, Math.min(1, bank)) : 0;
     this.strain = unit(Math.abs(bank) * 1.7 + Math.abs(pitch) * 2.5);
     this.night = unit(night);
     this.snowfall = unit(snowfall);
   }
 
-  private tone(hz: number, volume: number, duration: number, delay = 0,
-    wave: OscillatorType = "sine", endHz = hz, instrumental = false, attack = 0.008) {
-    const ctx = this.context, output = instrumental ? this.music : this.master;
+  private tone(
+    hz: number,
+    volume: number,
+    duration: number,
+    delay = 0,
+    wave: OscillatorType = "sine",
+    endHz = hz,
+    instrumental = false,
+    attack = 0.008,
+  ) {
+    const ctx = this.context,
+      output = instrumental ? this.music : this.master;
     if (!ctx || !output || !this.active || this.paused) return;
     const start = ctx.currentTime + delay;
-    const oscillator = ctx.createOscillator(), gain = ctx.createGain();
+    const oscillator = ctx.createOscillator(),
+      gain = ctx.createGain();
     oscillator.type = wave;
     oscillator.frequency.setValueAtTime(hz, start);
-    if (endHz !== hz) oscillator.frequency.exponentialRampToValueAtTime(endHz, start + duration);
+    if (endHz !== hz)
+      oscillator.frequency.exponentialRampToValueAtTime(
+        endHz,
+        start + duration,
+      );
     gain.gain.setValueAtTime(0, start);
     gain.gain.linearRampToValueAtTime(volume, start + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
@@ -124,9 +186,12 @@ export class SleighAudio {
 
   private rustle(from: number, to: number, duration: number, volume: number) {
     const ctx = this.context;
-    if (!ctx || !this.master || !this.noise || !this.active || this.paused) return;
+    if (!ctx || !this.master || !this.noise || !this.active || this.paused)
+      return;
     const start = ctx.currentTime;
-    const source = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+    const source = ctx.createBufferSource(),
+      filter = ctx.createBiquadFilter(),
+      gain = ctx.createGain();
     source.buffer = this.noise;
     filter.type = "bandpass";
     filter.frequency.setValueAtTime(from, start);
@@ -143,8 +208,36 @@ export class SleighAudio {
     const ctx = this.context;
     if (!ctx || !this.active || this.paused) return;
     const now = ctx.currentTime;
-    this.wind?.gain.setTargetAtTime(0.06 + this.speed * 0.42 + this.weatherWind * 0.17, now, 0.2);
-    this.airFilter?.frequency.setTargetAtTime(260 + this.speed * 590 + this.snowfall * 320, now, 0.25);
+    this.wind?.gain.setTargetAtTime(
+      0.06 + this.speed * 0.42 + this.weatherWind * 0.17,
+      now,
+      0.2,
+    );
+    this.airFilter?.frequency.setTargetAtTime(
+      260 + this.speed * 590 + this.snowfall * 320,
+      now,
+      0.25,
+    );
+    this.airPan?.pan.setTargetAtTime(-this.bank * 0.65, now, 0.18);
+    if (this.speed > 0.04 && this.grounded && now >= this.nextHooves) {
+      this.rustle(1700, 380, 0.19, 0.24);
+      this.tone(117, 0.11, 0.125, 0, "triangle", 58);
+      this.tone(99, 0.09, 0.11, 0.072, "triangle", 46);
+      this.nextHooves = now + Math.max(0.18, 0.42 - this.speed * 0.35);
+    }
+    if (this.speed > 0.1 && now >= this.nextBreath) {
+      this.rustle(760, 310, 0.52, 0.11 + this.strain * 0.08);
+      this.nextBreath = now + 2.8 - this.speed * 1.7 + Math.random() * 0.22;
+    }
+    if (
+      (this.region === 4 || this.region === 0) &&
+      now >= this.nextTower &&
+      this.speed > 0.12
+    ) {
+      this.bell(293.66, 0.082);
+      this.tone(438, 0.036, 3, 0.1, "sine", 438, false, 0.08);
+      this.nextTower = now + 19;
+    }
     if (now >= this.nextJingle && this.speed > 0.08) {
       this.bell(960 + Math.random() * 275, 0.04 + this.strain * 0.02);
       this.tone(1640 + Math.random() * 190, 0.017, 0.26, 0.086);
@@ -157,32 +250,27 @@ export class SleighAudio {
     }
     if (!this.musicEnabled || now + 0.14 < this.nextBeat) return;
     // Schedule ahead on the audio clock, avoiding bursts after a background tab stall.
-    const start = Math.max(now, this.nextBeat), delay = start - now;
-    const step = this.beat % 6;
-    const transpose = [0,5,-2,3,7,0][this.region]??0;
-    const chord = chords[Math.floor(this.beat / 6) % chords.length].map(n=>n+transpose);
-    const note = melody[this.beat % melody.length];
-    if (step === 0) {
-      this.tone(frequency(chord[0] - 12), 0.085, 2.9, delay, "triangle", undefined, true, 0.22);
-      for (const key of chord.slice(1)) {
-        this.tone(frequency(key), 0.045, 2.85, delay, "sine", undefined, true, 0.35);
-      }
+    const start = Math.max(now, this.nextBeat),
+      delay = start - now;
+    const event = scoreStep(
+      this.beat,
+      this.region,
+      this.night,
+      this.snowfall,
+      this.speed,
+    );
+    for (const note of event.notes)
+      this.orchestra?.play(note, start, event.duration);
+    if (this.snowfall > 0.65 && this.beat % 6 === 0) {
+      this.tone(84, 0.11, 0.58, delay, "sine", 41, true);
     }
-    if (note) {
-      const hz = frequency(note+transpose);
-      if(this.region===4 || this.region===5)this.tone(hz*1.5,.028,.95,delay+.12,"triangle",undefined,true);
-      this.tone(hz, 0.078, 1.36, delay, "sine", undefined, true, 0.03);
-      this.tone(hz * 2.003, 0.016 + this.night * 0.012, 0.62, delay, "sine", undefined, true);
-    }
-    if (step === 2 || step === 4) {
-      this.tone(frequency(chord[step / 2]), 0.039, 0.7, delay, "triangle", undefined, true);
-    }
-    this.nextBeat = start + 0.38 + this.night * 0.046 - this.snowfall * 0.035 - this.speed * 0.045;
-    this.beat = (this.beat + 1) % melody.length;
+    this.nextBeat = start + event.duration;
+    this.beat = (this.beat + 1) % SCORE_LENGTH;
   }
 
   bell(hz = 1320, volume = 0.16) {
-    for (const ratio of [1, 2.76, 4.1]) this.tone(hz * ratio, volume / (ratio * 2), 1.28);
+    for (const ratio of [1, 2.76, 4.1])
+      this.tone(hz * ratio, volume / (ratio * 2), 1.28);
   }
 
   throwGift() {
@@ -207,14 +295,24 @@ export class SleighAudio {
 
   disable() {
     this.active = false;
+    this.narrator.stop();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    if (this.context && this.context.state !== "closed") void this.context.suspend().catch(() => {});
+    if (this.context && this.context.state !== "closed")
+      void this.context.suspend().catch(() => {});
   }
 
   dispose() {
     this.disable();
-    if (this.context && this.context.state !== "closed") void this.context.close().catch(() => {});
-    this.context = this.master = this.music = this.wind = this.airFilter = this.noise = null;
+    if (this.context && this.context.state !== "closed")
+      void this.context.close().catch(() => {});
+    this.orchestra = this.airPan = null;
+    this.context =
+      this.master =
+      this.music =
+      this.wind =
+      this.airFilter =
+      this.noise =
+        null;
   }
 }

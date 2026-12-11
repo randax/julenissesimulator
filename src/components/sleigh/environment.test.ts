@@ -125,3 +125,26 @@ test("invalid time and runtime mode values cannot produce invalid environment da
   } as unknown as Parameters<typeof getEnvironment>[1];
   assert.deepEqual(getEnvironment(12, invalid), getEnvironment(12));
 });
+
+test("a moving storm front can be skirted laterally or crossed above its cloud deck", () => {
+  const options = { weatherMode: "storm" as const, progress: 250, elevation: 50 };
+  const west = getEnvironment(0, { ...options, x: -100 });
+  const east = getEnvironment(0, { ...options, x: 100 });
+  const exposed = west.snowfall > east.snowfall ? west : east;
+  const sheltered = west.snowfall > east.snowfall ? east : west;
+  const high = getEnvironment(0, { ...options, x: 0, elevation: 240 });
+  assert.ok(exposed.snowfall > sheltered.snowfall + 0.35);
+  assert.ok(exposed.windX > sheltered.windX + 3);
+  assert.ok(exposed.snowfall > high.snowfall + 0.6);
+  assert.ok(exposed.fogDensity > high.fogDensity && exposed.cloudCover > high.cloudCover);
+  assert.ok(exposed.windX > high.windX && high.windX >= 2);
+  assert.deepEqual(getEnvironment(0, { ...options, x: 100 }), east);
+  assert.notEqual(getEnvironment(8, { ...options, x: 100 }).snowfall, east.snowfall);
+});
+
+test("invalid position and deadline data do not poison weather or the clock", () => {
+  for (const value of [NaN, Infinity, -Infinity]) {
+    const state = getEnvironment(12, { x: value, progress: value, elevation: value, deadline: value });
+    assert.deepEqual(state, getEnvironment(12));
+  }
+});

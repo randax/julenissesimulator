@@ -1,5 +1,5 @@
 import { MeshBuilder, colour, point, transform } from "./geometry.ts";
-import { addTerrain, terrainHeight, pathCenter, streamCenter, valleyCenter, iceWidth } from "./terrain.ts";
+import { cascadeForTile, valleyWidth, addTerrain, terrainHeight, pathCenter, streamCenter, valleyCenter, iceWidth } from "./terrain.ts";
 import { createFir, addBirch } from "./vegetation.ts";
 import { WORLD_TILE_LENGTH, LAUNCH_APPROACH, ROUTE_LENGTH, routeStopAt } from "./route.ts";
 import { housesForTile } from "./houses.ts";
@@ -69,9 +69,10 @@ export interface WorldObstacle {
   kind: "tree" | "lamp" | "fence" | "bridge" | "landmark";
 }
 
+const airstrips = [2400, 4000, ROUTE_LENGTH];
 const runway = (z: number) => {
   const progress = LAUNCH_APPROACH - z;
-  return (progress >= -50 && progress <= 250) || (progress >= ROUTE_LENGTH - 650 && progress <= ROUTE_LENGTH + 50);
+  return (progress >= -50 && progress <= 250) || airstrips.some(finish => progress >= finish - 650 && progress <= finish + 50);
 };
 
 const sceneryCache = new Map<string, ReturnType<typeof generateScenery>>();
@@ -153,6 +154,7 @@ function generateScenery(tile: number, runSeed: number) {
       break;
     }
   }
+  const cascade = tile >= 0 && tile % 3 !== 1 ? cascadeForTile(tile) : null;
   const candidateCount = 7800 + Math.floor(random(seed + 97) * 3400);
   for (let i = 0; i < candidateCount; i++) {
     const r = (offset: number) => random(seed + i * 23 + offset);
@@ -162,6 +164,9 @@ function generateScenery(tile: number, runSeed: number) {
     if (tile === -1 && globalZ > 620) continue;
     const relativeX = side * (34 + Math.pow(r(4), 0.79) * 590);
     const x = valleyCenter(globalZ) + relativeX;
+    if (cascade && Math.abs(globalZ - cascade.z) < 34 &&
+      side === cascade.side && Math.abs(relativeX) > valleyWidth(globalZ) - 42 &&
+      Math.abs(relativeX) < valleyWidth(globalZ) + 128) continue;
     const region = routeStopAt(LAUNCH_APPROACH - globalZ).name;
     const meadow = region === "Granskogen" ? 1 : region === "Nordlysbyen" ? 0.18 : 0.52 + Math.sin(globalZ / 380 + relativeX / 210) * 0.29;
     if (Math.abs(relativeX) < 140 && r(5) > meadow) continue;

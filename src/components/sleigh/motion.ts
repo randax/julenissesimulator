@@ -114,3 +114,25 @@ export function stepMotion(
     heaveVelocity,
   };
 }
+
+/** Joint angles of an anchored scarf, expressed relative to the preceding seam. */
+export function stepFabric(
+  angle: [number, number, number],
+  angularVelocity: [number, number, number],
+  target: [number, number, number],
+  index: number,
+  dt: number,
+) {
+  if (!(dt > 0) || !Number.isFinite(dt)) return;
+  // The hem is softer than the knitted section nearest the collar.
+  for (let axis = 0; axis < 3; axis++) {
+    [angle[axis], angularVelocity[axis]] = spring(
+      angle[axis],
+      angularVelocity[axis],
+      finite(target[axis]),
+      22 - index * 1.65,
+      0.28,
+      Math.min(0.1, dt),
+    );
+  }
+}

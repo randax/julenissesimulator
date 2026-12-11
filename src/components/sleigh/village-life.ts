@@ -1,7 +1,7 @@
 import { MeshBuilder, colour, part, type ModelPart } from "./geometry.ts";
 import type { DeliveryTarget } from "./houses.ts";
 import { LAUNCH_APPROACH } from "./route.ts";
-import { terrainHeight, valleyCenter } from "./terrain.ts";
+import { pathCenter, terrainHeight, valleyCenter } from "./terrain.ts";
 
 const wool = colour(0xf6e7c6),
   leather = colour(0x442a24);
@@ -126,9 +126,62 @@ function courier() {
   return part(hull.build());
 }
 
+/** A mail sledge runs on the packed lane, pulled by two independently trotting dogs. */
+function mailSledge() {
+  const hull = new MeshBuilder();
+  const spruce = colour(0x28504b);
+  for (const side of [-1,1]) {
+    const x=side*.83;
+    hull.rod([x, .12, 2.3],[x,.12,-2.35],.095,leather,6);
+    hull.rod([x,.12,-2.35],[x,.65,-2.95],.095,brass,6);
+    for(const z of [-1.55,1.55]) hull.rod([x,.12,z],[x,.85,z],.085,brass,6);
+    hull.rod([x,1.12,-1.7],[side*.85,.85,-5.8],.035,leather,5);
+    hull.box([x,1.1,0],[.18,.85,3.8],spruce);
+    hull.box([x,1.6,0],[.22,.16,3.95],brass);
+    hull.ellipsoid([x,1.72,-1.62],[.16,.29,.16],colour(0xffcb74),7,4,2.2);
+  }
+  hull.box([0,.72,0],[1.84,.28,3.9],leather);
+  hull.box([0,1.24,1.16],[1.56,.95,1.3],berry);
+  hull.box([0,1.74,1.16],[.12,.07,1.32],brass);
+  hull.box([0,1.74,1.16],[1.6,.07,.12],brass);
+  hull.ellipsoid([0,1.65,-.72],[.55,.92,.53],colour(0x395773),9,6);
+  hull.ellipsoid([0,2.58,-.72],[.39,.43,.38],wool,9,6);
+  hull.cone([0,3.01,-.72],.46,.64,berry,8,.15);
+  hull.ellipsoid([0,3.38,-.72],[.17,.15,.17],wool,6,4);
+  const dog=new MeshBuilder();
+  const fur=colour(0x5d554c);
+  dog.ellipsoid([0,.72,0],[.29,.34,.72],fur,8,5);
+  dog.ellipsoid([0,.96,-.58],[.25,.32,.33],wool,8,5);
+  dog.ellipsoid([0,.87,-.86],[.16,.14,.24],fur,7,4);
+  dog.rod([0,.73,.52],[0,1.09,1],.09,wool,5,.14);
+  dog.rod([0,1.09,1],[0,1.24,.7],.14,wool,5,.05);
+  for (const side of [-1,1]) {
+    dog.cone([side*.15,1.27,-.55],.12,.36,fur,5,.008);
+    dog.rod([side*.31,.56,-.31],[side*.25,1,-.04],.05,berry,5);
+  }
+  const body=dog.build(), foot=new MeshBuilder()
+    .rod([0,0,0],[0,-.54,0],.082,wool,6,.058)
+    .ellipsoid([0,-.54,-.045],[.09,.07,.14],leather,6,4).build();
+  return part(hull.build(),[0,0,0],[-1,1].map(side=>part(body,[side*.83,0,-5.9],
+    [-1,1].flatMap(x=>[-1,1].map(z=>part(foot,[x*.16,.58,z*.39]))))));
+}
+
+function ravens() {
+  const black=colour(0x20293a), body=new MeshBuilder(), wing=new MeshBuilder();
+  body.ellipsoid([0,0,0],[.18,.2,.51],black,8,4);
+  body.ellipsoid([0,.12,-.37],[.16,.18,.18],black,7,4);
+  body.rod([0,.13,-.47],[0,.11,-.77],.08,leather,5,.02);
+  body.triangle([0,0,.3],[-.22,.06,.87],[.22,.06,.87],black);
+  wing.quad([0,0,-.22],[.6,.18,-.36],[1.12,.07,-.08],[.16,0,.32],black);
+  for(let i=0;i<5;i++)wing.triangle([.6,.18,-.36],[1.32-i*.09,.03,.02+i*.12],[.54,.08,.19],black);
+  const wingMesh=wing.build(), bodyMesh=body.build();
+  return Array.from({length:5},()=>part(bodyMesh,[0,0,0],[part(wingMesh),part(wingMesh)]));
+}
+
 /** Positions use absolute world coordinates until the last renderer translation. */
 export function createVillageLife() {
   const villagers = [0xaa2630, 0x245950, 0x555881, 0xa76b2d].map(villager);
+  const mail=mailSledge(), birds=ravens();
   const animal = fox(),
     passing = courier();
   const visible: ModelPart[] = [];
@@ -182,6 +235,40 @@ export function createVillageLife() {
           Math.sin(time * 10 + (i === 0 || i === 3 ? 0 : Math.PI)) * 0.65;
       });
       visible.push(animal);
+      // World-space spacing keeps the same couriers in view through turns and pauses.
+      const mailTravel = time * 7.5 + (seed % 101);
+      const mailProgress = Math.ceil((distance - 60 - mailTravel) / 525) * 525 + mailTravel;
+      if (mailProgress > 270 && mailProgress - distance < 400) {
+        const depth = LAUNCH_APPROACH - mailProgress;
+        const lane = (z:number) => pathCenter(z)-2;
+        const roadX = lane(depth), y = terrainHeight(roadX, depth);
+        mail.position=[roadX,y+.12,depth+origin];
+        mail.rotation[1]=Math.atan2(lane(depth+1)-lane(depth-1),2);
+        mail.rotation[0]=Math.atan2(terrainHeight(lane(depth-1),depth-1)-terrainHeight(lane(depth+1),depth+1),2);
+        mail.children.forEach((dog,index)=>{
+          const beat=time*12+index*1.5;
+          dog.position[1]=Math.abs(Math.sin(beat))*.095;
+          dog.children.forEach((leg,i)=>{leg.rotation[0]=Math.sin(beat+(i===0||i===3?0:Math.PI))*.62;});
+        });
+        visible.push(mail);
+      }
+      const flockTravel=distance+time*9+Math.abs(seed%127);
+      const flightIndex=Math.floor(flockTravel/760);
+      const ahead=635-(flockTravel-flightIndex*760);
+      if (ahead>-45 && ahead<550) {
+        const depth=worldZ-ahead;
+        const transversal=Math.sin(time*.12+flightIndex)*72;
+        birds.forEach((bird,i)=>{
+          const t=time*5+i*.72;
+          bird.position=[valleyCenter(depth)+transversal+(i%2?1:-1)*i*2.4,
+            42+Math.sin(t*.27)*2.8+i*.78,depth+origin-i*3.6];
+          bird.rotation[1]=Math.PI+Math.atan2(8.64*Math.cos(time*.12+flightIndex),9);
+          bird.children[0].rotation[2]=Math.sin(t)*.61;
+          bird.children[1].rotation[1]=Math.PI;
+          bird.children[1].rotation[2]=Math.sin(t)*.61;
+          visible.push(bird);
+        });
+      }
       const cycle = Math.floor(time / 25),
         t = (time % 25) / 25;
       if (t > 0.06 && t < 0.94) {

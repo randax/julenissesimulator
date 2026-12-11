@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { STRIDE } from "./geometry.ts";
+import { createVillageLife } from "./village-life.ts";
+import { createCottage } from "./architecture.ts";
+import { DELIVERY_TARGETS } from "./houses.ts";
+import { STRIDE, type ModelPart } from "./geometry.ts";
 import { createWorld, terrainHeight, obstaclesForTile } from "./world.ts";
 import { streamCenter, pathCenter, valleyCenter, valleyWidth, valleyHeading, valleyFloor, iceWidth } from "./terrain.ts";
 import { housesForTile } from "./houses.ts";
@@ -137,11 +140,55 @@ test("collision scenery matches rendered trees, stays seeded and clears both sno
     assert.ok(obstacles.some((o) => o.kind === "landmark"));
     assert.notDeepEqual(obstaclesForTile(tile, 147)[0], obstacles[0]);
   }
-  for (const tile of [-1, 7]) {
-    for (const o of obstaclesForTile(tile, 147)) {
+  for (const tile of [-1, 0, 1, 7]) {
+    for (const seed of [147, 4189]) for (const o of obstaclesForTile(tile, seed)) {
       const d = 250 - o.z;
-      if ((d >= 0 && d <= 200) || (d >= 17400 && d <= 18000))
+      if ((d >= 0 && d <= 200) || [2400,4000,18000].some(finish=>d>=finish-600&&d<=finish))
         assert.ok(Math.abs(o.x - valleyCenter(o.z)) > 16 + o.radius, o.kind);
     }
   }
+});
+
+test("waterfall channels descend outside the flight corridor and are absent in distant terrain", () => {
+  const sheet = [];
+  for(let i=0;i<world.mesh.length;i+=STRIDE){
+    if(world.mesh[i+9]!==-3)continue;
+    sheet.push(world.mesh[i+1]);
+    assert.ok(Math.abs(world.mesh[i]-valleyCenter(world.mesh[i+2]))>120);
+  }
+  assert.ok(sheet.length>3000);
+  assert.ok(Math.max(...sheet)-Math.min(...sheet)>75);
+  for(let i=9;i<world.farMesh.length;i+=STRIDE)assert.notEqual(world.farMesh[i],-3);
+});
+
+test("farmhouse, gallery and inn facades vary construction without moving the roof", () => {
+  const homes=[0,1,2,3].map(style=>createCottage(19,17,32,7,style));
+  assert.ok(new Set(homes.map(mesh=>mesh.length)).size>=3);
+  const top=(mesh:Float32Array)=>{
+    let highest=0;
+    for(let i=1;i<mesh.length;i+=STRIDE)highest=Math.max(highest,mesh[i]);
+    return highest;
+  };
+  for(const home of homes){
+    assert.ok(home.every(Number.isFinite));
+    assert.equal(top(home),top(homes[0]));
+  }
+});
+
+test("village traffic and wildlife use bounded reusable meshes across a full journey",()=>{
+  const life=createVillageLife();
+  const assets=new Set<Float32Array>();
+  function check(node:ModelPart) {
+    assert.ok([...node.rotation,...node.position].every(Number.isFinite));
+    if(node.mesh)assets.add(node.mesh);
+    node.children.forEach(check);
+  }
+  let max=0;
+  for(let i=0;i<900;i++){
+    const actors=life.update(i*.2,i*20,Math.floor(i/120)*2400,DELIVERY_TARGETS,{},42);
+    max=Math.max(max,actors.length);actors.forEach(check);
+  }
+  assert.ok(max>=10 && max<=12);
+  assert.ok(assets.size<=18);
+  for(const mesh of assets)assert.ok(mesh.every(Number.isFinite));
 });

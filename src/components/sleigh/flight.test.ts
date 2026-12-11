@@ -299,3 +299,33 @@ test("a flight may finish from free exploration without triggering any landing b
   assert.equal(flight.landingQuality,0);
   assert.equal(finishFlight(flight),flight);
 });
+
+test("assisted high approaches bleed off height before the runway across difficulty levels", () => {
+  const z=LAUNCH_APPROACH-(ROUTE_LENGTH-600);
+  for(const difficulty of ["easy","normal","expert"] as const){
+    let state=flying({altitude:FLIGHT_CEILING,distance:ROUTE_LENGTH-600,
+      x:valleyCenter(z),yaw:valleyHeading(z),velocity:[0,0,-88],speed:316.8});
+    for(let i=0;i<2400 && state.phase==="flying";i++){
+      state=stepFlight(state,idle,1/30,{x:7,z:-1},{mode:"christmas",difficulty,assist:true});
+      assert.equal(state.lives,3);
+    }
+    assert.equal(state.stage,"landed",difficulty);
+  }
+});
+
+test("seeded short routes have a clear assisted approach in local storm fronts", async () => {
+  const {getEnvironment} = await import("./environment.ts");
+  const {createTargets} = await import("./houses.ts");
+  for (const [mode, routeLength] of [["school",2400],["precision",4000]] as const) {
+    const options={mode, routeLength, seed:4189, assist:true, targets:createTargets(4189,0,1)};
+    let state=startFlight(createFlight(), options);
+    while(state.phase==="flying" && state.elapsed<150){
+      const environment=getEnvironment(state.elapsed, {
+        progress:state.distance, x:state.x, elevation:state.altitude,
+      });
+      state=stepFlight(state,idle,1/30,{x:environment.windX,z:environment.windZ},options);
+      assert.equal(state.lives,3,state.damageReason??"unexpected impact");
+    }
+    assert.equal(state.stage,"landed");
+  }
+});

@@ -65,6 +65,21 @@ import { valleyCenter } from "./terrain";
 import { LAUNCH_APPROACH, ROUTE_STOPS, routeStopAt } from "./route";
 import { SleighAudio } from "./audio";
 import { Icon, JuliusPortrait } from "./icons";
+import { Career, Board } from "./CareerPanel";
+import {
+  newPilot,
+  updatePilot,
+  unlocked,
+  finishes,
+  type Pilot,
+} from "./career";
+import {
+  createAdventure,
+  stepAdventure,
+  chooseAdventure,
+  type AdventureState,
+} from "./adventure";
+import { Adventure } from "./AdventurePanel";
 import "./sleigh.css";
 import "./workshop.css";
 
@@ -76,7 +91,7 @@ export interface SleighSimulatorProps {
   className?: string;
 }
 const neutral: FlightInput = { steer: 0, climb: 0, boost: false, brake: false };
-type Dialog = "help" | "settings" | null;
+type Dialog = "career" | "help" | "settings" | null;
 const motionSnapshot = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const motionSubscribe = (callback: () => void) => {
@@ -165,6 +180,22 @@ export default function SleighSimulator({
   const [records, setRecords] = useState<FlightReport[]>([]);
   const [checkpoint, setCheckpoint] = useState(false);
   const [targets, setTargets] = useState(() => targetsFor(run));
+  const [adventure, setAdventure] = useState(() => createAdventure(run));
+  const story = useRef(adventure);
+  const [profiles, setProfiles] = useState<{ list: Pilot[]; active: number }>({
+    list: [],
+    active: 0,
+  });
+  const account = useRef(profiles);
+  const pilot = profiles.list[profiles.active];
+  const [earned, setEarned] = useState("");
+  const claimed = useRef({ homes: 0, chimneys: 0, quests: 0 });
+  const changeProfiles = useCallback((list: Pilot[], active: number) => {
+    const data = { list, active };
+    account.current = data;
+    setProfiles(data);
+    saveLocal("pilots", data);
+  }, []);
   const missionRef = useRef(run);
   const targetRef = useRef<readonly DeliveryTarget[]>(targets);
   const tileRef = useRef(0);
@@ -173,6 +204,8 @@ export default function SleighSimulator({
     flight: FlightState;
     delivery: DeliveryState;
     peak: number;
+    story: AdventureState;
+    detour: -1 | 0 | 1;
   } | null>(null);
   const orbit = useRef({ photoYaw: 0, photoPitch: 0.25, photoDistance: 32 });
   const controls = useRef({ prefs, view, photo, kind, detour });
@@ -181,6 +214,10 @@ export default function SleighSimulator({
   }, [prefs, view, photo, kind, detour]);
   useEffect(() => {
     const id = requestAnimationFrame(() => {
+      const saved = readLocal("pilots", { list: [] as Pilot[], active: 0 });
+      if (saved?.list?.[saved.active]?.token)
+        changeProfiles(saved.list, saved.active);
+      else changeProfiles([newPilot("Snøpilot")], 0);
       const stored = readLocal("preferences", defaults);
       if (
         stored &&
@@ -192,7 +229,7 @@ export default function SleighSimulator({
         setPrefs({ ...defaults, ...stored, cinematic: false });
     });
     return () => cancelAnimationFrame(id);
-  }, []);
+  }, [changeProfiles]);
   function preference<K extends keyof typeof defaults>(
     key: K,
     value: (typeof defaults)[K],
@@ -345,6 +382,10 @@ export default function SleighSimulator({
     setTargets(houses);
     tileRef.current = 0;
     missionRef.current = nextRun;
+    story.current = createAdventure(nextRun);
+    setAdventure(story.current);
+    claimed.current = { homes: 0, chimneys: 0, quests: 0 };
+    setEarned("");
     setRun(nextRun);
     resetDeliveries();
     peak.current = 0;
@@ -368,6 +409,10 @@ export default function SleighSimulator({
     setResult(null);
     completionReported.current = false;
     peak.current = snap.peak;
+    story.current = snap.story;
+    setAdventure(snap.story);
+    setDetour(snap.detour);
+    setEarned("");
     deliveryRef.current = snap.delivery;
     setDelivery(snap.delivery);
     commit({
@@ -385,6 +430,8 @@ export default function SleighSimulator({
     setPhoto(false);
     setView("chase");
     const preview = mission("christmas", "easy", 0);
+    story.current = createAdventure(preview);
+    setAdventure(story.current);
     missionRef.current = preview;
     setRun(preview);
     targetRef.current = targetsFor(preview);
@@ -502,6 +549,7 @@ export default function SleighSimulator({
         ...optionsRef.current,
         deadline: run.seconds ?? undefined,
         progress: state.distance,
+        x: state.x,
         elevation: state.altitude,
       };
       if (run.mode === "storm") options.weatherMode = "storm";
@@ -632,6 +680,27 @@ export default function SleighSimulator({
         );
       } else predictionRef.current = null;
       throwQueueRef.current = null;
+      const priorStory = story.current;
+      if (next.phase === "flying" || next.phase === "complete") {
+        story.current = stepAdventure(
+          priorStory,
+          next,
+          deliveryRef.current,
+          houses,
+        );
+        if (story.current.prompt && !priorStory.prompt) {
+          clearInput();
+          next = pauseFlight(next);
+          stateRef.current = next;
+          setMap(false);
+        }
+      }
+      const episode = story.current;
+      const voice = soundRef.current;
+      voice?.setVoices(config.prefs.voices);
+      voice?.setPaused(next.phase !== "flying" && !episode.prompt);
+      if (episode.dialogue && episode.dialogue.id !== priorStory.dialogue?.id)
+        voice?.speak(episode.dialogue.speaker, episode.dialogue.line);
       if (
         next.phase === "flying" &&
         !daily &&
@@ -644,6 +713,8 @@ export default function SleighSimulator({
           flight: next,
           delivery: deliveryRef.current,
           peak: peak.current,
+          story: episode,
+          detour: config.detour,
         };
         setCheckpoint(true);
         setNotice("Hjelperen · «Vi klarte etappen! Her kan vi starte igjen.»");
@@ -690,19 +761,58 @@ export default function SleighSimulator({
         const summary = report(
           run,
           next,
-          deliveryRef.current,
+          {
+            ...deliveryRef.current,
+            score: deliveryRef.current.score + episode.bonus,
+          },
           peak.current,
           houses.length,
         );
+
         setResult(summary);
+        const { list, active } = account.current;
+        const current = list[active];
+        if (current) {
+          const previous = claimed.current;
+          const updated = updatePilot(
+            current,
+            {
+              ...summary,
+              deliveredHouses: Math.max(
+                0,
+                summary.deliveredHouses - previous.homes,
+              ),
+              chimneys: Math.max(0, summary.chimneys - previous.chimneys),
+            },
+            Math.max(0, episode.completed - previous.quests),
+          );
+          claimed.current = {
+            homes: summary.deliveredHouses,
+            chimneys: summary.chimneys,
+            quests: episode.completed,
+          };
+          setEarned(
+            (["midnight", "aurora"] as const)
+              .filter((k) => unlocked(updated, k) && !unlocked(current, k))
+              .map((k) => finishes[k])
+              .join(" · "),
+          );
+          changeProfiles(
+            list.map((v, i) => (i === active ? updated : v)),
+            active,
+          );
+        }
         if (run.mode !== "free") {
           const best = [
-            ...readLocal<FlightReport[]>("records." + run.key, []),
+            ...readLocal<FlightReport[]>(
+              "records." + current?.token + "." + run.key,
+              [],
+            ),
             summary,
           ]
             .sort((a, b) => b.points - a.points)
             .slice(0, 5);
-          saveLocal("records." + run.key, best);
+          saveLocal("records." + current?.token + "." + run.key, best);
           setRecords(best);
         }
         callbackRef.current?.(summary);
@@ -722,6 +832,10 @@ export default function SleighSimulator({
         {
           ...options,
           ...orbit.current,
+          livery:
+            account.current.list[account.current.active]?.livery ?? "classic",
+          speaking:
+            episode.dialogue && !episode.prompt && !options.gentle ? 0.8 : 0,
           seed: run.seed,
           targets: houses,
           quality:
@@ -785,7 +899,10 @@ export default function SleighSimulator({
             predicted.pointsValue;
         }
       }
-      soundRef.current?.setPaused(next.phase !== "flying");
+      voice?.setSurface(
+        next.stage === "landed" ||
+          (next.stage === "takeoff" && next.velocity[1] === 0),
+      );
       soundRef.current?.setRegion(
         ROUTE_STOPS.indexOf(routeStopAt(next.distance)),
       );
@@ -799,6 +916,7 @@ export default function SleighSimulator({
       soundRef.current?.setWeather(environment.windX);
       soundRef.current?.setSpeed(next.phase === "flying" ? next.speed : 0);
       if (now - lastUI > 80 || next.phase !== state.phase) {
+        setAdventure(episode);
         setFlight({ ...next });
         setDelivery(deliveryRef.current);
         setAimView({ prediction: predictionRef.current, charge });
@@ -814,7 +932,7 @@ export default function SleighSimulator({
       surface.removeEventListener("webglcontextlost", onLost);
       surface.removeEventListener("webglcontextrestored", onRestored);
     };
-  }, [clearInput, commit, beginThrow, releaseThrow]);
+  }, [clearInput, commit, beginThrow, releaseThrow, changeProfiles]);
   useEffect(() => () => soundRef.current?.dispose(), []);
   useEffect(() => {
     if (!notice) return;
@@ -841,6 +959,11 @@ export default function SleighSimulator({
     ];
     const down = (event: KeyboardEvent) => {
       if (!root.current?.contains(document.activeElement) || sceneError) return;
+      if (
+        story.current.prompt ||
+        (event.target instanceof HTMLInputElement && event.key !== "Escape")
+      )
+        return;
       const key = event.key.toLowerCase();
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (photo && (key === "escape" || key === "p")) {
@@ -917,14 +1040,18 @@ export default function SleighSimulator({
   // Keep focus inside overlays and restore it to the simulator when they close.
   const dialogBox = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    if (adventure.prompt) return;
     if (!dialog && phase !== "paused" && !showResults && !sceneError) return;
     const simulator = root.current;
     const previous = document.activeElement as HTMLElement | null;
     const box = dialogBox.current;
-    (box?.querySelector<HTMLButtonElement>("button") ?? box)?.focus();
+    const primary = box?.querySelector<HTMLButtonElement>(
+      showResults ? ".sl-launch" : "button:not(:disabled)",
+    );
+    (primary ?? box)?.focus({preventScroll:true});
     const trap = (event: KeyboardEvent) => {
       if (event.key !== "Tab" || !box) return;
-      const controls = box.querySelectorAll<HTMLElement>("button,input,select");
+      const controls = box.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled");
       if (controls.length === 0) {
         event.preventDefault();
         return;
@@ -946,7 +1073,7 @@ export default function SleighSimulator({
       else if (previous?.isConnected) previous.focus();
       else simulator?.focus();
     };
-  }, [dialog, phase, sceneError, showResults, photo]);
+  }, [dialog, phase, sceneError, showResults, photo, adventure.prompt]);
   const touchButton = (
     label: string,
     axis: "steer" | "climb" | "boost" | "brake",
@@ -982,6 +1109,7 @@ export default function SleighSimulator({
   const environment = getEnvironment(flight.elapsed, {
     deadline: run.seconds ?? undefined,
     progress: flight.distance,
+    x: flight.x,
     elevation: flight.altitude,
     timeMode: run.mode === "daily" ? "auto" : timeMode,
     weatherMode:
@@ -1038,6 +1166,7 @@ export default function SleighSimulator({
           ? "auto"
           : weatherMode,
     progress: flight.distance + (flight.speed / 3.6) * 20,
+    x: flight.x,
     elevation: flight.altitude,
   });
   const routeKm = (run.routeLength / 1000).toLocaleString("nb-NO", {
@@ -1201,6 +1330,15 @@ export default function SleighSimulator({
           01
         </div>
         <div className="sl-header-tools">
+          {ready && (
+            <button
+              className="sl-pilot-open"
+              onClick={() => openDialog("career")}
+              title={pilot?.name}
+            >
+              ✦ Min slede
+            </button>
+          )}
           <button
             className="sl-icon-button"
             onClick={toggleSound}
@@ -1362,7 +1500,7 @@ export default function SleighSimulator({
             <div>
               <span className="sl-eyebrow">GAVEPOENG</span>
               <strong>
-                {delivery.score.toLocaleString("nb-NO")}
+                {(delivery.score + adventure.bonus).toLocaleString("nb-NO")}
                 <small>poeng</small>
               </strong>
             </div>
@@ -1776,65 +1914,94 @@ export default function SleighSimulator({
           </label>
         </div>
       )}
-      {phase === "paused" && !photo && !dialog && !sceneError && (
-        <div
-          className="sl-overlay"
-          ref={dialogBox}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Flyturen er på pause"
-        >
-          <section
-            className="sl-dialog sl-pause-dialog"
+      {(flying || adventure.prompt) && !sceneError && (
+        <Adventure
+          state={adventure}
+          onChoose={(index) => {
+            const updated = chooseAdventure(
+              story.current,
+              index,
+              stateRef.current,
+              deliveryRef.current,
+            );
+            story.current = updated;
+            setAdventure(updated);
+            setDetour(updated.branch ?? 0);
+            if (updated.dialogue)
+              soundRef.current?.speak(
+                updated.dialogue.speaker,
+                updated.dialogue.line,
+              );
+            resume();
+            root.current?.focus();
+          }}
+        />
+      )}
+      {phase === "paused" &&
+        !adventure.prompt &&
+        !photo &&
+        !dialog &&
+        !sceneError && (
+          <div
+            className="sl-overlay"
+            ref={dialogBox}
+            role="dialog"
+            aria-modal="true"
             aria-label="Flyturen er på pause"
           >
-            <Icon name="snow" size={33} />
-            <span className="sl-eyebrow">SNØFALL VENTER PÅ DEG</span>
-            <h2>Et lite pusterom.</h2>
-            <p>
-              Reinsdyrene tar en velfortjent pause.
-              <br />
-              Vi fortsetter når du er klar.
-            </p>
-            <button
-              className="sl-launch"
-              onClick={() => {
-                resume();
-                root.current?.focus();
-              }}
+            <section
+              className="sl-dialog sl-pause-dialog"
+              aria-label="Flyturen er på pause"
             >
-              <Icon name="play" />
-              <span>Fortsett reisen</span>
-              <Icon name="arrow" />
-            </button>
-            <div className="sl-actions">
+              <Icon name="snow" size={33} />
+              <span className="sl-eyebrow">SNØFALL VENTER PÅ DEG</span>
+              <h2>Et lite pusterom.</h2>
+              <p>
+                Reinsdyrene tar en velfortjent pause.
+                <br />
+                Vi fortsetter når du er klar.
+              </p>
               <button
+                className="sl-launch"
                 onClick={() => {
-                  orbit.current = {
-                    photoYaw: 0,
-                    photoPitch: 0.25,
-                    photoDistance: 32,
-                  };
-                  setPhoto(true);
+                  resume();
+                  root.current?.focus();
                 }}
               >
-                Fotomodus
+                <Icon name="play" />
+                <span>Fortsett reisen</span>
+                <Icon name="arrow" />
               </button>
-              <button onClick={() => setDialog("settings")}>
-                Innstillinger
-              </button>
-              {unlimited && (
-                <button onClick={() => commit(finishFlight(stateRef.current))}>
-                  Avslutt turen
+              <div className="sl-actions">
+                <button
+                  onClick={() => {
+                    orbit.current = {
+                      photoYaw: 0,
+                      photoPitch: 0.25,
+                      photoDistance: 32,
+                    };
+                    setPhoto(true);
+                  }}
+                >
+                  Fotomodus
                 </button>
-              )}
-            </div>
-            <button className="sl-text-button" onClick={reset}>
-              Tilbake til verkstedet
-            </button>
-          </section>
-        </div>
-      )}
+                <button onClick={() => setDialog("settings")}>
+                  Innstillinger
+                </button>
+                {unlimited && (
+                  <button
+                    onClick={() => commit(finishFlight(stateRef.current))}
+                  >
+                    Avslutt turen
+                  </button>
+                )}
+              </div>
+              <button className="sl-text-button" onClick={reset}>
+                Tilbake til verkstedet
+              </button>
+            </section>
+          </div>
+        )}
       {showResults && !sceneError && (
         <div
           className="sl-overlay"
@@ -1909,7 +2076,14 @@ export default function SleighSimulator({
                 {records.map((r) => r.points).join(" · ")}
               </p>
             )}
-            <p>Rute {run.seed}</p>
+            <p>
+              {adventure.completed} sideoppdrag · +{adventure.bonus} poeng ·
+              Rute {run.seed}
+            </p>
+            {earned && <p>Ny slede i verkstedet · {earned}</p>}
+            {pilot && run.mode !== "free" && (
+              <Board pilot={pilot} board={run.key} result={result} />
+            )}
             {checkpoint && !result.arrived && (
               <button className="sl-launch" onClick={restore}>
                 Fortsett fra siste etappe
@@ -1955,11 +2129,24 @@ export default function SleighSimulator({
             </button>
             <span className="sl-eyebrow">FRA JULIUS SITT VERKSTED</span>
             <h2 id="sl-dialog-title">
-              {dialog === "help"
-                ? "Alle kan lære å fly."
-                : "Gjør reisen til din."}
+              {dialog === "career"
+                ? "Flygeboka"
+                : dialog === "help"
+                  ? "Alle kan lære å fly."
+                  : "Gjør reisen til din."}
             </h2>
-            {dialog === "help" ? (
+            {dialog === "career" ? (
+              <Career
+                pilots={profiles.list}
+                active={profiles.active}
+                change={changeProfiles}
+                board={
+                  mode === "free"
+                    ? null
+                    : mission(mode, prefs.difficulty, 0).key
+                }
+              />
+            ) : dialog === "help" ? (
               <>
                 <p>
                   Kast gaver til husene med gullmerke. Den buede siktelinjen
@@ -2080,6 +2267,7 @@ export default function SleighSimulator({
                     "magnet",
                     "slow",
                     "music",
+                    "voices",
                     "invert",
                     "highContrast",
                   ] as const
@@ -2092,6 +2280,7 @@ export default function SleighSimulator({
                           magnet: "Siktehjelp",
                           slow: "Sakte film ved kast",
                           music: "Musikk med lyd",
+                          voices: "Norske stemmer",
                           invert: "Omvendt høydekontroll",
                           highContrast: "Høy kontrast",
                         }[key]
@@ -2213,7 +2402,7 @@ export default function SleighSimulator({
       )}
       <span className="sl-sr-only" aria-live="polite">
         {showResults
-          ? `Flytur ferdig. ${delivery.score} gavepoeng. ${delivery.deliveries} hus fikk gaver.`
+          ? `Flytur ferdig. ${result.points} gavepoeng. ${delivery.deliveries} hus fikk gaver.`
           : phase === "paused"
             ? "Flyturen er på pause."
             : phase === "flying"

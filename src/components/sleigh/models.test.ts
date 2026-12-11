@@ -327,3 +327,97 @@ test("moving traces stay joined between brass guides and three moving harnesses"
     }
   }
 });
+
+test("liveries change both shell paint and coachwork while retaining the original rig", () => {
+  const rig = createSleighRig();
+  const attachments = [...rig.carriage.children];
+  const finishes = new Map<string, Float32Array>();
+  for (const livery of [
+    "classic",
+    "midnight",
+    "aurora",
+    "classic",
+    "aurora",
+  ] as const) {
+    rig.update(0, 0, 0, false, false, undefined, { livery });
+    const data = rig.carriage.mesh!;
+    assert.ok(data.every(Number.isFinite));
+    if (finishes.has(livery)) assert.equal(data, finishes.get(livery));
+    else finishes.set(livery, data);
+    attachments.forEach((attachment, i) =>
+      assert.equal(rig.carriage.children[i], attachment),
+    );
+    let metals = 0,
+      shell = 0;
+    for (let i = 0; i < data.length; i += STRIDE) {
+      if (data[i + 9] === -1) metals++;
+      const r = data[i + 6],
+        g = data[i + 7],
+        b = data[i + 8];
+      if (
+        livery === "classic"
+          ? r > g * 1.4 && g > b
+          : livery === "midnight"
+            ? b > r * 1.5 && b > g
+            : g > r * 1.8 && g > b
+      )
+        shell++;
+    }
+    assert.ok(metals > 100 && shell > 100);
+  }
+  const lengths = Array.from(finishes.values(), (data) => data.length);
+  assert.equal(new Set(lengths).size, 3);
+});
+
+test("animated cloth, eyes and brows respond independently without regenerating geometry", () => {
+  const rig = createSleighRig(),
+    [julius, helper] = rig.passengers;
+  const parts = [julius.curls, helper.brows, helper.eyes, ...helper.scarfLinks];
+  const meshes = parts.map((n) => n.mesh);
+  assert.equal(helper.scarfLinks.length, 7);
+  const t = 3.85 - 0.8 + 0.083;
+  rig.update(t, 230, 0, true, false, undefined, { wind: 0 });
+  const scale = (julius.eyes as ModelPart & { scale: Vec3 }).scale;
+  assert.ok(scale[1] < 0.04);
+  const y = helper.brows.position[1],
+    mouth = julius.smile.position[1];
+  const angle = helper.scarfLinks[0].rotation[1];
+  rig.update(t, 230, 0, true, false, undefined, {
+    wind: 15,
+    success: 1,
+    speaking: 1,
+  });
+  assert.ok(helper.brows.position[1] > y);
+  assert.notEqual(julius.smile.position[1], mouth);
+  assert.equal(
+    helper.scarfLinks[0].rotation[1],
+    angle,
+    "paused cloth must keep its pose",
+  );
+  rig.update(t + 0.04, 230, 0, true, false, undefined, { wind: 15 });
+  assert.ok(helper.scarfLinks[0].rotation[1] > angle);
+  assert.notDeepEqual(
+    helper.scarfLinks[0].rotation,
+    helper.scarfLinks[2].rotation,
+  );
+  rig.update(t + 0.2, 230, 0, true, false);
+  assert.equal((julius.eyes as ModelPart & { scale: Vec3 }).scale[1], 1);
+  parts.forEach((node, i) => assert.equal(node.mesh, meshes[i]));
+});
+
+test("forelegs and rear hocks flex differently and every hoof tracks its pastern", () => {
+  const rig = createSleighRig();
+  const before = deerBodies(rig.root).flatMap((body) =>
+    body.children.filter((n) => n.children.length === 1),
+  );
+  assert.equal(before.length, 12);
+  rig.update(0.1, 240, 0, true, false);
+  assert.ok(before.some((hip) => hip.children[0].rotation[0] < 0));
+  assert.ok(before.some((hip) => hip.children[0].rotation[0] > 0.7));
+  for (const hip of before) {
+    const hoof = hip.children[0].children[0];
+    assert.ok(hoof.mesh && hoof.mesh.length > 0);
+    assert.ok(hoof.rotation.every(Number.isFinite));
+    assert.notEqual(hoof.rotation[0], 0);
+  }
+});

@@ -173,6 +173,15 @@ function snowyBough(
         ];
         mesh.triangle(center, middle, end, needles);
         mesh.triangle(low, end, middle, pine);
+        // Thin needle fans appear only at close range and have tapered, uneven edges.
+        for (let i=0;i<4;i++) {
+          const t=.45 + i*.13;
+          const stalk: Vec3=[center[0]+(end[0]-center[0])*t,middle[1]-.025*length,center[2]+(end[2]-center[2])*t];
+          const span=length*(.055+.043*random(seed+i*13+feather));
+          const point: Vec3=[stalk[0]+direction[0]*span+across[0]*side*span*.45,stalk[1]-span,
+            stalk[2]+direction[2]*span+across[2]*side*span*.45];
+          mesh.triangle(stalk,point,[stalk[0]+across[0]*span*.35,stalk[1]+span*.12,stalk[2]+across[2]*span*.35],i%2?pine:needles);
+        }
       }
     }
   }
@@ -185,7 +194,8 @@ export function createFir(
   detail: FirDetail,
 ): Float32Array {
   const mesh = new MeshBuilder();
-  const levels = detail === "near" ? 8 : detail === "mid" ? 6 : 5;
+  const levels = detail === "near" ? 9 : detail === "mid" ? 7 : 5;
+  const slender = seed % 5 === 4;
   const branches = detail === "near" ? 6 : detail === "mid" ? 5 : 3;
   const leanX = (random(seed + 3) - 0.5) * height * 0.045;
   const leanZ = (random(seed + 7) - 0.5) * height * 0.035;
@@ -202,7 +212,7 @@ export function createFir(
   for (let level = 0; level < levels; level++) {
     const proportion = level / levels;
     const y = height * (0.16 + proportion * 0.79);
-    const radius = height * (0.29 * Math.pow(1 - proportion, 0.85) + 0.018);
+    const radius = height * ((slender ? 0.236 : 0.31) * Math.pow(1 - proportion, slender ? .63 : .95) + 0.018);
     const angleOffset = level * 1.27 + random(seed + level) * 0.8;
     for (let branch = 0; branch < branches; branch++) {
       const angle =

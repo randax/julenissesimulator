@@ -130,8 +130,68 @@ function terrainTint(
   const ledges = 0.8 + Math.sin(y * 0.12 + x * 0.03 + z * 0.015) * 0.22 +
     (noise(x * 0.06, z * 0.045) - 0.5) * 0.32;
   const exposed = clamp(smooth(0.12, 0.5, 1 - up) * smooth(15, 55, y) * ledges);
-  const base = mix(snow, pearl, smooth(0.65, 1, up) * 0.37);
-  return mix(base, rock, exposed);
+  const powder = smooth(0.65, 1, up) * 0.37 + noise(x * .021, z * .021) * .25;
+  const base = mix(snow, pearl, powder);
+  const mineral = mix(rock, colour(0x695f61), noise(x * .015, z * .026) * .45);
+  const strata = .78 + .22 * Math.sin(y * .24 + x * .028 + Math.cos(z * .032));
+  return mix(base, mineral.map(c => c * strata) as Colour, exposed);
+}
+
+/** A glacial runnel descends a rocky shoulder. Keep the same channel clear of trees. */
+export function cascadeForTile(tile: number) {
+  const z = -WORLD_TILE_LENGTH * tile - 300 - hash(tile, 317) * 1450;
+  const side = tile % 2 === 0 ? -1 : 1;
+  const width = 8 + hash(tile, 772) * 6;
+  return {z, side, width};
+}
+
+function addCascade(mesh: MeshBuilder, tile: number) {
+  const origin = tile * WORLD_TILE_LENGTH;
+  const {z, side, width} = cascadeForTile(tile);
+  const base = valleyCenter(z) + side * valleyWidth(z);
+  // Sample the very triangles that support this sheet, including their diagonal.
+  // This keeps the ribbons above steep ridges without levitating over gullies.
+  const surface = (x: number, depth: number) => {
+    const x0 = Math.floor(x / 8) * 8, z0 = Math.ceil(depth / 12) * 12;
+    const u = (x - x0) / 8, v = (z0 - depth) / 12;
+    const a = terrainHeight(x0, z0), c = terrainHeight(x0 + 8, z0 - 12);
+    return u > v
+      ? a * (1 - u) + (u - v) * terrainHeight(x0 + 8, z0) + v * c
+      : a * (1 - v) + (v - u) * terrainHeight(x0, z0 - 12) + u * c;
+  };
+  const strips = 10, steps = 64;
+  const rows: Vec3[][] = [];
+  for (let j = 0; j <= steps; j++) {
+    const t = j / steps;
+    const x = base + side * (112 - t * 133);
+    const center = z + Math.sin(t * 6 + tile) * 4 + Math.sin(t * 11) * 1.5;
+    const span = width * (0.66 + t * 0.45 + Math.cos(t * 21) * 0.13);
+    const row: Vec3[] = [];
+    for (let k = 0; k <= strips; k++) {
+      const depth = center + (k / strips - 0.5) * span * 2;
+      const lift = 0.35 + Math.sin(t * Math.PI) * 0.85;
+      row.push([x, surface(x, depth) + lift, depth + origin]);
+    }
+    rows.push(row);
+  }
+  for (let j = 1; j <= steps; j++) {
+    for (let k = 0; k < strips; k++) {
+      const edge = k === 0 || k === strips - 1;
+      const a = rows[j-1][k], b = rows[j][k], c = rows[j][k+1], d = rows[j-1][k+1];
+      const tint = edge ? colour(0xc4e2eb) : mix(colour(0x327998), colour(0x8ac9da),
+        clamp(0.2 + Math.sin(k * 1.7 + j * 0.11) * 0.19 + Math.abs(a[1] - b[1]) * 0.12));
+      if (side > 0) mesh.quad(a, b, c, d, tint, edge ? 0 : -3);
+      else mesh.quad(a, d, c, b, tint, edge ? 0 : -3);
+    }
+    if (j % 3 !== 0) continue;
+    const lip = rows[j][j % 2 ? 0 : strips];
+    const r = 1 + hash(tile + j, 4) * 2.8;
+    mesh.ellipsoid(lip, [r, r * 0.8, r * 1.4], rock, 6, 4);
+    mesh.ellipsoid([lip[0], lip[1] + r * 0.56, lip[2]], [r, r * 0.52, r * 1.47], pearl, 7, 4);
+    if (j < steps - 15) mesh.rod(lip,[lip[0],lip[1]-r*2,lip[2]],r*.36,colour(0xafd5e5),6,.04);
+  }
+  const pool = rows[steps][strips/2];
+  mesh.ellipsoid([pool[0], pool[1] - .52, pool[2]], [13, .8, width * 1.7], colour(0x609fba), 22, 5, -3);
 }
 
 export function addTerrain(mesh: MeshBuilder, distant = false, tile = 0): void {
@@ -187,6 +247,7 @@ export function addTerrain(mesh: MeshBuilder, distant = false, tile = 0): void {
   }
   // Ice and compressed tracks are shaded directly on this continuous surface.
   if (distant) return;
+  if (tile >= 0 && tile % 3 !== 1) addCascade(mesh, tile);
   // Half-buried stones retain a visible dark underside beneath thick rounded caps.
   for (let index = 0; index < 88; index++) {
     const side = index % 2 ? -1 : 1;

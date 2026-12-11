@@ -32,6 +32,7 @@ export const defaults = {
   magnet: true,
   slow: true,
   music: true,
+  voices:true,
   invert: false,
   sensitivity: 1,
   cinematic: false,

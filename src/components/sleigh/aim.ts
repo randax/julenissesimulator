@@ -46,7 +46,7 @@ export function keyboardAim(
 /** A short, frame-rate-independent response softens input without changing the throw model. */
 export function smoothAim(current: Aim, target: Aim, dt: number): Aim {
   if (!Number.isFinite(dt) || dt <= 0) return current;
-  const blend = -Math.expm1(-18 * Math.min(dt, 0.1));
+  const blend = -Math.expm1(-23 * Math.min(dt, 0.1));
   const bounded = keyboardAim(target, 0, 0, 0);
   const yaw = Number.isFinite(target.yaw) ? bounded.yaw : current.yaw;
   const elevation = Number.isFinite(target.elevation) ? bounded.elevation : current.elevation;
@@ -114,11 +114,16 @@ export function makeThrowSource(
     if (Number.isFinite(travel) && travel <= plausibleTravel)
       velocity = [...current.velocity];
   }
+  // Same local rotation order as the renderer: bank, nose pitch, then yaw.
+  const bank = finite(current.heading), pitch = finite(current.pitch);
+  const side = 1.2 * Math.cos(bank) - 3.1 * Math.sin(bank);
+  const up = 1.2 * Math.sin(bank) + 3.1 * Math.cos(bank);
+  const ahead = 1.7 * Math.cos(pitch) - up * Math.sin(pitch);
   return {
     position: [
-      finite(current.x) + cos * 1.2 + sin * 1.7,
-      finite(current.altitude) + 3.1,
-      LAUNCH_APPROACH - finite(current.distance) + sin * 1.2 - cos * 1.7,
+      finite(current.x) + cos * side + sin * ahead,
+      finite(current.altitude) + up * Math.cos(pitch) + 1.7 * Math.sin(pitch),
+      LAUNCH_APPROACH - finite(current.distance) + sin * side - cos * ahead,
     ],
     velocity,
   };

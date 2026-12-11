@@ -217,18 +217,24 @@ export function stepFlight(
   const stamina = mode ? clamp(state.stamina + dt * (boost ? -1 / 13 :
     input.boost && state.exhausted ? 0 : brake || state.velocity[1] < -2 ? 0.065 : 0.038), 0, 1) : 1;
   const exhausted = stamina <= 0 || (state.exhausted && stamina < 0.2);
-  const target = brake ? FLIGHT_SPEEDS.brake : boost ? FLIGHT_SPEEDS.boost : FLIGHT_SPEEDS.cruise;
+  const glideHeight = Math.max(-2, (length - state.distance - 85) * 0.084);
+  const highApproach = assisted && landing && !input.climb
+    ? clamp((state.altitude - startGround - glideHeight - 7) / 24, 0, 1) : 0;
+  // Use extra airbrake above the glide path so the team has time to descend.
+  // Ease back to trim near the path to recover lift and flare before touchdown.
+  const target = brake ? FLIGHT_SPEEDS.brake - (35 + clamp(-windZ * 2, 0, 13)) * highApproach
+    : boost ? FLIGHT_SPEEDS.boost : FLIGHT_SPEEDS.cruise;
   let steer = analog(input.steer);
   let climb = analog(input.climb);
   if (assisted && !free) {
-    const airspeed = Math.max(25, state.speed / 3.6);
-    const branch = landing || runway ? 0 : (options.branch ?? 0)*58*
-      clamp((length-state.distance-approach)/450,0,1);
+    const airspeed = Math.max(18, Math.hypot(state.velocity[0] - windX, state.velocity[2] - windZ));
+    const branch = landing || runway ? 0 : (options.branch ?? 0) * 58 *
+      (endless ? 1 : clamp((length - state.distance - approach) / 450, 0, 1));
     const desired = Math.atan2(valleyCenter(startZ - 130) + branch - state.x, 130)
-      - Math.asin(clamp(windX / airspeed, -0.65, 0.65));
+      - Math.asin(clamp(windX / airspeed, -0.9, 0.9));
     if (!steer) steer = clamp((desired - state.yaw) * 4 - state.yawRate * 1.5, -1, 1);
     if (!climb) {
-      const clearance = landing ? Math.max(-2, (length - state.distance - 85) * 0.084) : 46;
+      const clearance = landing ? glideHeight : 46 + Math.abs(branch) * .24;
       climb = clamp((startGround + clearance - state.altitude) * 0.16 - state.velocity[1] * 0.17, -1, 1);
     }
   }
@@ -241,7 +247,7 @@ export function stepFlight(
     bank: state.heading, yawRate: state.yawRate,
   }, {
     steer: steer + roughness * Math.sin(t * 3.3) * 0.07,
-    climb, targetSpeed: target / 3.6, free,
+    climb, targetSpeed: target / 3.6, free, spoilers: highApproach,
     updraft: roughness * (2.3 * Math.sin(t * 2.1) + 1.1 * Math.cos(t * 5.3)),
   }, dt, { x: windX, z: windZ });
   const travel = Math.hypot(body.displacement[0], body.displacement[2]);

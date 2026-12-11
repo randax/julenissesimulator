@@ -1,0 +1,102 @@
+.sl-simulator .sl-pilot-open,
+.sl-career button,
+.sl-board button,
+.sl-career input {
+  border: 1px solid #b69868a6;
+  color: #ffe9b9;
+  background: #13323a;
+  border-radius: 5px;
+  padding: 9px 12px;
+  font: 13px system-ui;
+}
+.sl-simulator .sl-pilot-open {
+  margin-right: 10px;
+  max-width: 155px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sl-career form,
+.sl-pilot-list,
+.sl-medals,
+.sl-board > div,
+.sl-simulator .sl-finish {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.sl-simulator .sl-finish {
+  width: 100%;
+  text-align: left;
+}
+.sl-simulator .sl-finish i {
+  width: 25px;
+  height: 21px;
+  border-radius: 4px;
+  border: 1px solid #d9bd88;
+}
+.sl-paint-classic {
+  background: #9c3028;
+}
+.sl-paint-midnight {
+  background: #313b77;
+}
+.sl-paint-aurora {
+  background: linear-gradient(125deg, #208465, #2b465a);
+}
+.sl-career input {
+  width: 58%;
+  color: white;
+}
+.sl-career button[aria-pressed="true"] {
+  border-color: #fce2aa;
+  background: #34514c;
+}
+.sl-career button:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+.sl-board > div {
+  justify-content: space-between;
+  font-size: 12px;
+  padding: 5px;
+  border-bottom: 1px solid #eeddb833;
+}
+.sl-board small,
+.sl-finish small {
+  display: block;
+  color: #e8dfc9;
+  margin: 6px 0 6px auto;
+}
+.sl-medals span {
+  font-size: 12px;
+  padding: 6px;
+  color: #d2d9d5;
+}
+.sl-medals [data-won="true"] {
+  color: #f8da92;
+  background: #87643a42;
+}
+.sl-board h3,
+.sl-career h3 {
+  font:
+    21px Georgia,
+    serif;
+  color: #f7da99;
+  margin: 20px 0 10px;
+}
+.sl-board {
+  margin: 18px 0 22px;
+}
+@media (max-width: 650px) {
+  .sl-simulator .sl-pilot-open {
+    max-width: 108px;
+    font-size: 11px;
+    padding: 7px;
+  }
+  .sl-simulator.is-ready .sl-header-tools {
+    gap: 3px;
+  }
+}
