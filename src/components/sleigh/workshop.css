@@ -358,3 +358,8 @@
 .sl-simulator .sl-pickers select:disabled {
   opacity: 0.8;
 }
+
+.sl-simulator .sl-photo-tools select {background:#17323a;color:#f5e4c6;padding:8px;border:1px solid #cbac71;border-radius:4px;font-size:12px}
+.sl-simulator .sl-photo-tools{max-width:96%;flex-wrap:wrap}
+
+.sl-simulator .sl-photo-tools{width:max-content;bottom:2%}

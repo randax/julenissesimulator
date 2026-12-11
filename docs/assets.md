@@ -1,6 +1,14 @@
-# Visual references and procedural 3D assets
+# Imported crew and sleigh
 
-The current game builds its snowy world, wooden sleigh, Julius and his helper, and articulated reindeer from procedural meshes in `geometry.ts`, `world.ts` and `models.ts`. Native WebGL renders the scene with a third-person follow camera. Wrapped red, green and kraft-paper parcels, gold/green delivery-house markers, and accuracy-colored landing markers are procedural meshes in `package-models.ts`. Each 2.4 km section generates unique cottage, forest and terrain geometry from deterministic seeds and continuous global terrain coordinates. House placement is shared with collision and scoring data in `houses.ts`. `world-worker.ts` prepares upcoming sections in the background, while `world-stream.ts` downgrades and evicts section meshes; tree assets remain shared across sections. These models need no external textures, model files or game-engine packages.
+The game loads `public/models/juleferd.glb` once. Its 44 named parts contain vertex-painted meshes for the coach, the two seated aviators and one articulated reindeer. The scene creates three independent animated instances of the deer and shares their geometry. The working reins, changing cargo, gift and seasonal terrain are still generated in the game.
+
+The original offline mesh designs live in `art/`. Run `python3 art/export.py` from the project root to rebuild the glTF 2.0 binary. To open the complete team for editing, run `blender -b --factory-startup -P art/blender_scene.py` and open `artifacts/Juleferd.blend`. The Blender scene contains the linked team in its rest pose. Game animation, weather and finish shaders run in the browser. The lightweight reader expects the exporter’s named parts, tightly packed attributes, local pivots and custom `_FINISH` material channel. Arbitrary Blender re-exports require conversion to this layout.
+
+The helmets, amber goggles, wool, suspenders and facial hair interpret the supplied workshop frames. The sleigh's rear inlay is an original Norwegian-inspired design. The assets do not contain stills from the show.
+
+## Procedural winter scenery
+
+Wrapped red, green and kraft-paper parcels, gold/green delivery-house markers, and accuracy-colored landing markers are procedural meshes in `package-models.ts`. Each 2.4 km section generates unique cottage, forest and terrain geometry from deterministic seeds and continuous global terrain coordinates. House placement is shared with collision and scoring data in `houses.ts`. `world-worker.ts` prepares upcoming sections in the background, while `world-stream.ts` downgrades and evicts section meshes; tree assets remain shared across sections. These models need no external textures, model files or game-engine packages.
 
 The PNGs below are retained from the earlier sprite renderer as visual references only. The current 3D renderer does not load them, and they are not required when integrating the game.
 

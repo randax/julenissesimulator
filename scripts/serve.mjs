@@ -5,6 +5,7 @@ import { localScores } from "../server/local.mjs";
 const leaderboard = localScores(".slede-local.sqlite");
 const root = resolve("out");
 const types = {
+  ".glb":"model/gltf-binary",
   ".html": "text/html; charset=utf-8",
   ".css": "text/css",
   ".js": "text/javascript",

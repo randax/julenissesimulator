@@ -4,7 +4,7 @@ The simulator exports a React client component and an optional App Router page. 
 
 ## Install
 
-From the simulator checkout, run `node scripts/export-nissekomm.mjs` to create `artifacts/nissekomm`. Copy the exported `src/components/sleigh` and `src/app/slede` directories into the host. The integration zip has the same directory structure. Keep the simulator folder together, including CSS and `world-worker.ts`. The exporter strips the TypeScript extensions used by the demo's Node tests and preserves the worker URL. Host tsconfig, build settings, middleware, authentication and dependencies need no changes.
+From the simulator checkout, run `node scripts/export-nissekomm.mjs` to create `artifacts/nissekomm`. Copy the exported `src/components/sleigh` and `src/app/slede` directories into the host. The integration zip has the same directory structure. Copy `public/models/juleferd.glb` as well. The browser loads it at `/models/juleferd.glb`. Keep the simulator folder together, including CSS and `world-worker.ts`. The exporter strips the TypeScript extensions used by the demo's Node tests and preserves the worker URL. Host tsconfig, build settings, middleware, authentication and dependencies need no changes.
 
 The supplied page serves `/slede`. To integrate an existing route, render this instead.
 

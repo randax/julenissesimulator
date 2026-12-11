@@ -1,4 +1,10 @@
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  writeFile,
+} from "node:fs/promises";
 import { resolve, join } from "node:path";
 
 const source = resolve("src/components/sleigh");
@@ -29,3 +35,9 @@ export default function SledePage() {
 `,
 );
 console.log("Exported /slede and simulator to", output);
+
+await mkdir(join(output, "public/models"), { recursive: true });
+await copyFile(
+  "public/models/juleferd.glb",
+  join(output, "public/models/juleferd.glb"),
+);

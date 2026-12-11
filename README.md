@@ -28,6 +28,10 @@ Each house counts once within 10 metres. Roof hits earn 1,000 points and chimney
 
 The world features six regions, seeded villages, wildlife, animated residents and airborne couriers. Automatic graphics adapts to frame rate. Mobile, medium, high and ultra presets control shadows, particles, resolution and forest range. High and ultra include a screen-space colour and bloom pass. All scenery and music are generated locally. Snow, time of day, flight assistance, slow motion, aiming, contrast and music can be adjusted from settings. Timed missions synchronize the automatic sky with their deadline.
 
+## Model close-ups
+
+During a flight press F or select Foto. Choose Julius og hjelperen, Reinsdyr or Sleden under Fotomotiv. Adjust the orbit and distance to examine the imported models. See [asset authoring](docs/assets.md) for the GLB and editable Blender scene.
+
 ## Integrate with nissekomm
 
 Run `node scripts/export-nissekomm.mjs` and copy the exported files. See [the integration guide](docs/integration.md) for the App Router page, optional seed and result callback.

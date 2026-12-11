@@ -154,6 +154,17 @@ export const FRAGMENT = `
   vec3 skyReflection=mix(vec3(.07,.13,.25),vec3(.59,.74,.95),uEnvironment.x);
   vec3 reflectedSky=mix(vec3(.07,.11,.18),skyReflection,smoothstep(-.42,.57,envRay.y));
   lit+=reflectedSky*(metal*albedo*.42+glass*vec3(.44,.58,.74));
+  // The pilots wear smoked amber lenses and the cockpit reflects warm lamplight.
+  if(glass>.5 && distance(vWorld,uSleigh)<7.0){
+    float gleam=smoothstep(.2,.5,envRay.y);
+    lit=albedo*vec3(.83,.59,.38)*(.5+.48*uEnvironment.x)+reflectedSky*(.09+.24*gleam);
+  }
+  if(abs(vEmission+7.0)<.25){
+    lit=albedo*(lighting+.07)+reflectedSky*.045+vec3(.24)*pow(max(dot(envRay,lightDirection),0.0),42.0);
+  }
+  if(abs(vEmission+6.0)<.25){
+    lit=albedo*(vec3(.41,.285,.23)+lighting*.68)+vec3(.03,.009,.004);
+  }
   vec3 offset=vWorld-uSleigh;
   float contact=exp(-dot(offset.xz,offset.xz)*.052)*exp(-abs(offset.y)*.22);
   lit*=1.0-ground*contact*.42;

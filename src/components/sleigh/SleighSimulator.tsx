@@ -18,6 +18,7 @@ import {
   type FlightInput,
   type FlightState,
 } from "./flight";
+import { loadCast, type Cast } from "./assets";
 import { SleighScene } from "./scene";
 import {
   createDelivery,
@@ -207,7 +208,15 @@ export default function SleighSimulator({
     story: AdventureState;
     detour: -1 | 0 | 1;
   } | null>(null);
-  const orbit = useRef({ photoYaw: 0, photoPitch: 0.25, photoDistance: 32 });
+  const [subject, setSubject] = useState<"team" | "crew" | "deer" | "coach">(
+    "team",
+  );
+  const orbit = useRef<{
+    photoYaw: number;
+    photoPitch: number;
+    photoDistance: number;
+    subject?: "team" | "crew" | "deer" | "coach";
+  }>({ photoYaw: 0, photoPitch: 0.25, photoDistance: 32 });
   const controls = useRef({ prefs, view, photo, kind, detour });
   useEffect(() => {
     controls.current = { prefs, view, photo, kind, detour };
@@ -299,6 +308,24 @@ export default function SleighSimulator({
   const [fullscreen, setFullscreen] = useState(false),
     [audioError, setAudioError] = useState(false);
   const [sceneError, setSceneError] = useState("");
+  const [cast, setCast] = useState<Cast | null>(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    loadCast()
+      .then((asset) => {
+        if (active) setCast(() => asset);
+      })
+      .catch(() => {
+        if (active)
+          setSceneError(
+            "Kunne ikke laste sleden og reinsdyrene. Sjekk forbindelsen og prøv igjen.",
+          );
+      });
+    return () => {
+      active = false;
+    };
+  }, [retry]);
   const showResults = flight.phase === "complete" && result !== null;
   const phase = flight.phase,
     ready = phase === "ready",
@@ -473,10 +500,10 @@ export default function SleighSimulator({
   }, []);
   useEffect(() => {
     const host = root.current;
-    if (!host || !canvas.current) return;
+    if (!host || !canvas.current || !cast) return;
     let scene: SleighScene;
     try {
-      scene = new SleighScene(canvas.current);
+      scene = new SleighScene(canvas.current, cast);
     } catch (error) {
       const message =
         error instanceof Error
@@ -932,7 +959,7 @@ export default function SleighSimulator({
       surface.removeEventListener("webglcontextlost", onLost);
       surface.removeEventListener("webglcontextrestored", onRestored);
     };
-  }, [clearInput, commit, beginThrow, releaseThrow, changeProfiles]);
+  }, [clearInput, commit, beginThrow, releaseThrow, changeProfiles, cast]);
   useEffect(() => () => soundRef.current?.dispose(), []);
   useEffect(() => {
     if (!notice) return;
@@ -991,6 +1018,7 @@ export default function SleighSimulator({
         if (key === "f") {
           pause();
           orbit.current = { photoYaw: 0, photoPitch: 0.25, photoDistance: 32 };
+          setSubject("team");
           setPhoto(true);
         }
         if (key === "h")
@@ -1048,10 +1076,12 @@ export default function SleighSimulator({
     const primary = box?.querySelector<HTMLButtonElement>(
       showResults ? ".sl-launch" : "button:not(:disabled)",
     );
-    (primary ?? box)?.focus({preventScroll:true});
+    (primary ?? box)?.focus({ preventScroll: true });
     const trap = (event: KeyboardEvent) => {
       if (event.key !== "Tab" || !box) return;
-      const controls = box.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled");
+      const controls = box.querySelectorAll<HTMLElement>(
+        "button:enabled,input:enabled,select:enabled",
+      );
       if (controls.length === 0) {
         event.preventDefault();
         return;
@@ -1262,6 +1292,17 @@ export default function SleighSimulator({
             <span className="sl-eyebrow">3D-VISNINGEN</span>
             <h2>Et lite teknisk pusterom.</h2>
             <p>{sceneError}</p>
+            {!cast && (
+              <button
+                className="sl-launch"
+                onClick={() => {
+                  setSceneError("");
+                  setRetry((n) => n + 1);
+                }}
+              >
+                Prøv igjen
+              </button>
+            )}
             <p>
               Kontroller at WebGL og maskinvareakselerasjon er tilgjengelig i
               nettleseren.
@@ -1297,6 +1338,7 @@ export default function SleighSimulator({
                 photoPitch: 0.25,
                 photoDistance: 32,
               };
+              setSubject("team");
               setPhoto(true);
             }}
             aria-label="Fotomodus"
@@ -1442,13 +1484,14 @@ export default function SleighSimulator({
           </div>
           <button
             className="sl-launch"
+            disabled={!cast}
             onClick={() => {
               launch();
               root.current?.focus();
             }}
           >
             <Icon name="sled" size={24} />
-            <span>La eventyret begynne</span>
+            <span>{cast ? "La eventyret begynne" : "Gjør sleden klar …"}</span>
             <Icon name="arrow" size={22} />
           </button>
           <div className="sl-start-note">
@@ -1874,39 +1917,88 @@ export default function SleighSimulator({
           >
             Lagre bilde
           </button>
-          <label>
+          <select
+            aria-label="Fotomotiv"
+            value={subject}
+            onChange={(e) => {
+              const focus = e.target.value as typeof subject;
+              setSubject(focus);
+              orbit.current = {
+                subject: focus,
+                photoYaw:
+                  focus === "crew"
+                    ? 3.14
+                    : focus === "deer"
+                      ? 2.48
+                      : focus === "coach"
+                        ? 0.65
+                        : 0,
+                photoPitch: focus === "crew" ? 0.32 : 0.19,
+                photoDistance:
+                  (focus === "team"
+                    ? 32
+                    : focus === "crew"
+                      ? 5.1
+                      : focus === "deer"
+                        ? 15
+                        : 17) * (window.innerWidth < 650 ? 1.95 : 1),
+              };
+            }}
+          >
+            <option value="team">Hele spannet</option>
+            <option value="crew">Julius og hjelperen</option>
+            <option value="deer">Reinsdyr</option>
+            <option value="coach">Sleden</option>
+          </select>
+          <label key={"angle" + subject}>
             Vinkel
             <input
               type="range"
               min="-3.14"
               max="3.14"
               step=".01"
-              defaultValue="0"
+              defaultValue={
+                subject === "crew"
+                  ? 3.14
+                  : subject === "deer"
+                    ? 2.48
+                    : subject === "coach"
+                      ? 0.65
+                      : 0
+              }
               onChange={(e) =>
                 (orbit.current.photoYaw = Number(e.target.value))
               }
             />
           </label>
-          <label>
+          <label key={"height" + subject}>
             Høyde
             <input
               type="range"
               min="-.2"
               max="1.3"
               step=".01"
-              defaultValue=".25"
+              defaultValue={
+                subject === "crew" ? 0.32 : subject === "team" ? 0.25 : 0.19
+              }
               onChange={(e) =>
                 (orbit.current.photoPitch = Number(e.target.value))
               }
             />
           </label>
-          <label>
+          <label key={"distance" + subject}>
             Avstand
             <input
               type="range"
-              min="10"
+              min={subject === "team" ? 10 : 3}
+              step=".1"
               max="120"
-              defaultValue="32"
+              defaultValue={
+                subject === "team"
+                  ? 32
+                  : (subject === "crew" ? 5.1 : subject === "deer" ? 15 : 17) *
+                    (window.innerWidth < 650 ? 1.95 : 1)
+              }
               onChange={(e) =>
                 (orbit.current.photoDistance = Number(e.target.value))
               }
@@ -1980,6 +2072,7 @@ export default function SleighSimulator({
                       photoPitch: 0.25,
                       photoDistance: 32,
                     };
+                    setSubject("team");
                     setPhoto(true);
                   }}
                 >

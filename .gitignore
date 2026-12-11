@@ -10,3 +10,6 @@ artifacts/
 
 dist/
 .slede-local.sqlite*
+
+__pycache__/
+*.blend1

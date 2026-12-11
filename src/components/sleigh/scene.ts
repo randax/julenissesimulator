@@ -135,7 +135,7 @@ export class SleighScene {
   private warmLightLocation: WebGLUniformLocation | null = null;
   private warmLightData = new Float32Array(24);
   private villageLife=createVillageLife();
-  private rig = createSleighRig();
+  private rig: ReturnType<typeof createSleighRig>;
   private packageMeshes = createPackageMeshes();
   private houseMarkers = [createHouseMarker(false), createHouseMarker(true)];
   private landingMarkers = {
@@ -217,7 +217,8 @@ export class SleighScene {
     }
   };
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(private canvas: HTMLCanvasElement, cast: import("./assets").Cast) {
+    this.rig=createSleighRig(cast);
     const gl = canvas.getContext("webgl", {
       alpha: false,
       antialias: true,

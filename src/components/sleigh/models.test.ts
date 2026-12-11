@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSleighRig } from "./models.ts";
+import { createSleighRig as buildRig } from "./models.ts";
+import { readFileSync } from "node:fs";
+import { decodeCast } from "./assets.ts";
+const glb = readFileSync(
+  new URL("../../../public/models/juleferd.glb", import.meta.url),
+);
+const cast = decodeCast(new Uint8Array(glb).buffer);
+const createSleighRig = () => buildRig(cast);
 import type { ModelPart } from "./geometry.ts";
 
 function deerBodies(root: ModelPart) {
@@ -235,7 +242,7 @@ test("the rendered sleigh banks and pitches with movement, then resets to neutra
   }
 });
 
-test("both heads place their blue goggle lenses on the forward side of the face", () => {
+test("both heads place their reflective goggle lenses on the forward side of the face", () => {
   const rig = createSleighRig();
   for (const passenger of rig.passengers) {
     assert.ok(passenger.head.mesh);
@@ -245,15 +252,11 @@ test("both heads place their blue goggle lenses on the forward side of the face"
       offset < passenger.head.mesh.length;
       offset += STRIDE
     ) {
-      const mesh = passenger.head.mesh,
-        red = mesh[offset + 6],
-        green = mesh[offset + 7],
-        blue = mesh[offset + 8];
-      // Blue glass is visually distinct from the skin, brass rims and leather cap.
-      if (blue > red * 1.2 && green > red * 1.1)
+      const mesh = passenger.head.mesh;
+      if (mesh[offset + 9] === -2)
         lenses.push([mesh[offset], mesh[offset + 1], mesh[offset + 2]]);
     }
-    assert.ok(lenses.length > 0, "the head has no blue flight goggles");
+    assert.ok(lenses.length > 0, "the head has no glass flight goggles");
     assert.ok(
       lenses.every((vertex) => vertex[2] < -0.35),
       "a goggle lens was authored on the back of the head",
@@ -366,7 +369,14 @@ test("liveries change both shell paint and coachwork while retaining the origina
     assert.ok(metals > 100 && shell > 100);
   }
   const lengths = Array.from(finishes.values(), (data) => data.length);
-  assert.equal(new Set(lengths).size, 3);
+  assert.equal(new Set(lengths).size, 1);
+  const base = finishes.get("classic")!;
+  for (const paint of ["midnight", "aurora"]) {
+    const variant = finishes.get(paint)!;
+    assert.notDeepEqual(variant, base);
+    for (let i = 0; i < base.length; i += STRIDE)
+      for (let j = 0; j < 6; j++) assert.equal(variant[i + j], base[i + j]);
+  }
 });
 
 test("animated cloth, eyes and brows respond independently without regenerating geometry", () => {
